@@ -13,7 +13,6 @@ POSTES_CLES = {
     "Story",
     "Production Design",
     "Costume Design",
-    "Sound Designer",
 }
 # Dans la distribution, seuls les premiers rôles comptent comme liens.
 ROLES_CLES = 5

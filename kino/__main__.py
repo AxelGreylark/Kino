@@ -109,7 +109,7 @@ def cmd_duos(con, config, args):
 def cmd_a_voir(con, config, args):
     for l in requetes.a_voir(con, args.n, args.votes):
         plex = "  [dans Plex]" if l["dans_plex"] else ""
-        print(f"{l['score']:>4}  {l['titre']} ({l['annee']}){plex}\n        " + " · ".join(l["raisons"]))
+        print(f"{l['score']:>5}  {l['titre']} ({l['annee']}){plex}\n        " + " · ".join(l["raisons"]))
 
 
 def cmd_personne(con, config, args):
@@ -154,7 +154,7 @@ def main(argv=None):
     s = sous.add_parser("duos", help="les couples qui reviennent")
     s.add_argument("-n", type=int, default=30)
     s.add_argument("--minimum", type=int, default=2, help="films vus en commun (2)")
-    s.add_argument("--distribution", action="store_true", help="garder aussi les couples d'interprètes")
+    s.add_argument("--distribution", action="store_true", help="garder aussi les interprètes")
     s.set_defaults(action=cmd_duos)
 
     s = sous.add_parser("a-voir", help="films non vus les plus reliés aux films vus"

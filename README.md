@@ -62,7 +62,7 @@ python3 -m kino ajouter 9323                           # par identifiant TMDB
 python3 -m kino stats                      # taille du catalogue
 python3 -m kino techniciens                # qui revient le plus derrière la caméra, aux postes clés (--tout : tous)
 python3 -m kino techniciens --poste "Director of Photography"
-python3 -m kino duos                       # les couples qui reviennent
+python3 -m kino duos                       # les couples qui reviennent, sans les interprètes (--distribution)
 python3 -m kino a-voir                     # films non vus les plus reliés, avec leurs raisons (sans documentaires ni téléfilms)
 python3 -m kino personne "Deakins"         # filmographie, films vus cochés, « vus 7 sur 23 »
 ```
@@ -77,7 +77,7 @@ python3 -m kino personne "Deakins"         # filmographie, films vus cochés, «
    entière, par département et par poste.
 3. **Filmographies.** Seulement pour les personnes qui reviennent dans au moins
    deux films vus à un **poste clé** (réalisation, image, montage, musique,
-   scénario, décors, costumes, son, ou l'un des cinq premiers rôles). C'est ce
+   scénario, décors, costumes, ou l'un des cinq premiers rôles). C'est ce
    qui fait entrer les films non vus dans la base, et ce qui permet « vus sur total ».
 4. **Sagas.** Les volets des sagas des films vus sont reliés entre eux.
 
@@ -89,6 +89,13 @@ base : les notes vivront dans une base à part.
 Dans `techniciens`, `duos` et `a-voir`, une saga vue compte pour **une seule
 œuvre** : sans cela, neuf Star Wars faits par la même équipe écrasent tous les
 autres liens. La fiche `personne` continue de compter les films.
+
+Le score de `a-voir` additionne, pour les trois liens les plus forts d'un film, la
+racine du nombre d'œuvres vues avec la personne, multipliée par le poids de son
+poste : réalisation et image 1 ; montage, décors et scénario 0,8 ; costumes 0,7 ;
+musique 0,5 ; interprètes 0,2. Une équipe très suivie reste en tête sans écraser
+les autres pistes. Une même personne ne porte pas plus
+de trois films de la liste ; le reste de sa filmographie est dans sa fiche.
 
 ## La base
 

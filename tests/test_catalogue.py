@@ -117,6 +117,34 @@ class Catalogue(unittest.TestCase):
         paire = next(d for d in duos if {d["a"], d["b"]} == {"Roger Deakins", "Denis Villeneuve"})
         self.assertEqual((paire["vus"], paire["communs"]), (2, 3))   # Prisoners en commun, pas vu
 
+    def test_score_a_rendement_decroissant(self):
+        # Une équipe de quatre habitués ne pèse que par ses trois plus présents, chacun en racine.
+        r = "Director"
+        self.assertAlmostEqual(requetes.score([(13, r, "a"), (16, r, "b"), (14, r, "c"), (10, r, "d")]),
+                               4 + 14 ** 0.5 + 13 ** 0.5)
+        # 16 films avec une personne : moins de trois fois 2 films.
+        self.assertLess(requetes.score([(16, r, "a")]), 3 * requetes.score([(2, r, "a")]))
+
+    def test_poids_des_postes(self):
+        # L'image avant la musique, la musique avant les interprètes ; le son ne compte pas.
+        image = requetes.score([(4, "Director of Photography", "a")])
+        musique = requetes.score([(4, "Original Music Composer", "a")])
+        acteur = requetes.score([(4, "Actor", "a")])
+        self.assertGreater(image, musique)
+        self.assertGreater(musique, acteur)
+        self.assertEqual(requetes.score([(4, "Sound Designer", "a")]), 0)
+        self.assertEqual(requetes.poids_poste(["Actor", "Director"]), "Director")
+
+    def test_trois_films_au_plus_par_personne(self):
+        # Quatre films de plus avec Deakins : seuls trois d'entre eux entrent dans la liste.
+        for i in range(30, 34):
+            self.con.execute("INSERT INTO film (tmdb_id, titre, date_sortie, votes) VALUES (?, ?, '2000-01-01', 900)",
+                             (i, f"Deakins {i}"))
+            self.con.execute("INSERT INTO credit (film_id, personne_id, departement, poste, cle)"
+                             " VALUES (?, 10, 'Camera', 'Director of Photography', 1)", (i,))
+        titres = [l["titre"] for l in requetes.a_voir(self.con, aujourdhui="2026-01-01")]
+        self.assertEqual(sum(1 for t in titres if "Deakins" in t or t == "Prisoners"), 3)
+
     def test_poste_principal(self):
         self.assertEqual(requetes._principal("Editor,Director,Screenplay"), "Director")
 
@@ -125,7 +153,7 @@ class Catalogue(unittest.TestCase):
         # Ni le projet sans date, ni le film futur, ni le court à trois votes, ni la saga seule,
         # ni le making-of, ni le téléfilm.
         self.assertEqual([l["titre"] for l in resultat], ["Prisoners"])
-        self.assertEqual(resultat[0]["score"], 5)
+        self.assertEqual(resultat[0]["score"], 3.1)                     # √3 (Deakins) + √2 (Villeneuve)
         self.assertEqual(resultat[0]["raisons"],
                          ["Roger Deakins (image, 3 vus)", "Denis Villeneuve (réalisation, 2 vus)"])
 
@@ -144,7 +172,7 @@ class Catalogue(unittest.TestCase):
         # Deakins et Villeneuve ne se croisent plus que dans une oeuvre vue : plus un duo.
         self.assertFalse([d for d in requetes.duos(self.con) if "Denis Villeneuve" in (d["a"], d["b"])])
         prisoners = requetes.a_voir(self.con, aujourdhui="2026-01-01")[0]
-        self.assertEqual((prisoners["score"], prisoners["raisons"]), (2, ["Roger Deakins (image, 2 vus)"]))
+        self.assertEqual((prisoners["score"], prisoners["raisons"]), (1.4, ["Roger Deakins (image, 2 vus)"]))
         self.assertEqual(requetes.personne(self.con, "deakins")["vus"], 3)   # la fiche compte les films
 
     def test_genres_et_catalogue_recree(self):

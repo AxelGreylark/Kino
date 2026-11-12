@@ -1,5 +1,7 @@
 """Les questions qu'on pose au catalogue."""
 
+import math
+from collections import defaultdict
 from datetime import date
 
 POSTES_FR = {
@@ -19,6 +21,49 @@ POSTES_FR = {
 
 # Genres TMDB écartés de a-voir : making-of, documentaires promotionnels, téléfilms et épisodes.
 GENRES_ECARTES = {99: "documentaire", 10770: "téléfilm"}
+
+
+# a-voir : seules les personnes les plus présentes d'un film comptent, pour qu'une
+# même équipe (réalisateur, compositeur, monteur, chef op…) ne s'additionne pas sans fin.
+LIENS_MAX = 3
+# Une même personne ne porte pas plus de PAR_PERSONNE films de la liste a-voir :
+# le reste de sa filmographie est dans sa fiche (commande personne).
+PAR_PERSONNE = 3
+
+
+# Ce qu'un lien vaut selon le poste tenu sur le film proposé : l'image d'abord,
+# la musique moins, les interprètes à peine. Un poste absent ne crée pas de lien.
+POIDS_POSTES = {
+    "Director": 1.0,
+    "Director of Photography": 1.0,
+    "Editor": 0.8,
+    "Production Design": 0.8,
+    "Costume Design": 0.7,
+    "Screenplay": 0.8,
+    "Writer": 0.8,
+    "Story": 0.8,
+    "Original Music Composer": 0.5,
+    "Actor": 0.2,
+}
+
+
+def poids_poste(postes):
+    """Le poste qui compte le plus parmi ceux d'une personne sur un film."""
+    return max(postes, key=lambda p: POIDS_POSTES.get(p, 0))
+
+
+def _principaux(liens):
+    """Les LIENS_MAX liens qui comptent pour un film, les plus forts d'abord.
+    liens : [(n, poste, personne)] ; renvoie [(valeur, n, poste, personne)]."""
+    valeurs = [(POIDS_POSTES.get(poste, 0) * math.sqrt(n), n, poste, p) for n, poste, p in liens]
+    return sorted((v for v in valeurs if v[0] > 0), reverse=True)[:LIENS_MAX]
+
+
+def score(liens):
+    """Rendement décroissant : une personne pèse la racine du nombre d'œuvres vues
+    avec elle (16 films ne pèsent que 2,8 fois plus que 2), multipliée par le poids
+    de son poste ; trois personnes au plus."""
+    return sum(v for v, *_ in _principaux(liens))
 
 
 def poste_fr(poste):
@@ -82,8 +127,9 @@ def techniciens(con, limite=30, departement=None, poste=None, tous=False):
 
 
 def duos(con, limite=30, minimum=2, avec_distribution=False):
-    """Les couples qui reviennent, à des postes clés, dans mes films vus."""
-    acteurs = "" if avec_distribution else "AND NOT (a.departement = 'Acting' AND b.departement = 'Acting')"
+    """Les couples qui reviennent, à des postes clés, dans mes films vus ; sans les
+    interprètes, sauf avec avec_distribution=True."""
+    acteurs = "" if avec_distribution else "AND a.departement != 'Acting' AND b.departement != 'Acting'"
     lignes = con.execute(
         f"""SELECT a.personne_id AS ida, b.personne_id AS idb, COUNT(DISTINCT vu.oeuvre) AS films,
                    GROUP_CONCAT(DISTINCT a.poste) AS pa, GROUP_CONCAT(DISTINCT b.poste) AS pb
@@ -128,32 +174,38 @@ def a_voir(con, limite=30, votes_min=20, aujourdhui=None):
                FROM credit JOIN vu USING (film_id) WHERE cle = 1
                GROUP BY personne_id HAVING n >= 2),
            liens AS (
-               SELECT c.film_id, c.personne_id, poids.n, MIN(c.poste) AS poste
+               SELECT c.film_id, c.personne_id, poids.n, GROUP_CONCAT(DISTINCT c.poste) AS postes
                FROM credit c JOIN poids USING (personne_id)
                WHERE c.cle = 1 AND c.film_id NOT IN (SELECT film_id FROM vu)
                GROUP BY c.film_id, c.personne_id)
-           SELECT f.tmdb_id, f.titre, f.annee, f.dans_plex, SUM(l.n) AS score,
-                  COUNT(*) AS personnes
-           FROM liens l JOIN film f ON f.tmdb_id = l.film_id
-           WHERE f.date_sortie <= ? AND COALESCE(f.votes, 0) >= ? AND {ecartes}
-           GROUP BY f.tmdb_id ORDER BY score DESC, personnes DESC, f.titre LIMIT ?""",
-        (aujourdhui, votes_min, limite),
+           SELECT f.tmdb_id, f.titre, f.annee, f.dans_plex, l.n, l.personne_id, l.postes, p.nom
+           FROM liens l JOIN film f ON f.tmdb_id = l.film_id JOIN personne p ON p.tmdb_id = l.personne_id
+           WHERE f.date_sortie <= ? AND COALESCE(f.votes, 0) >= ? AND {ecartes}""",
+        (aujourdhui, votes_min),
     ).fetchall()
-    resultat = []
+    films, liens, noms = {}, defaultdict(list), {}
     for l in lignes:
-        raisons = con.execute(
-            """SELECT p.nom, GROUP_CONCAT(DISTINCT c.poste) AS postes,
-                      (SELECT COUNT(DISTINCT vu.oeuvre) FROM credit c2 JOIN vu USING (film_id)
-                       WHERE c2.personne_id = p.tmdb_id AND c2.cle = 1) AS n
-               FROM credit c JOIN personne p ON p.tmdb_id = c.personne_id
-               WHERE c.film_id = ? AND c.cle = 1
-               GROUP BY p.tmdb_id HAVING n >= 2 ORDER BY n DESC, p.nom LIMIT 3""",
-            (l["tmdb_id"],),
-        ).fetchall()
+        films[l["tmdb_id"]] = l
+        liens[l["tmdb_id"]].append((l["n"], poids_poste(l["postes"].split(",")), l["personne_id"]))
+        noms[l["personne_id"]] = l["nom"]
+    classes, portes = [], defaultdict(int)
+    for l in sorted(films.values(), key=lambda l: (
+            -score(liens[l["tmdb_id"]]), -len(liens[l["tmdb_id"]]), l["titre"])):
+        principaux = [p for *_, p in _principaux(liens[l["tmdb_id"]])]
+        if not principaux or any(portes[p] >= PAR_PERSONNE for p in principaux):
+            continue
+        for p in principaux:
+            portes[p] += 1
+        classes.append(l)
+        if len(classes) == limite:
+            break
+    resultat = []
+    for l in classes:
         resultat.append({
             "id": l["tmdb_id"], "titre": l["titre"], "annee": l["annee"],
-            "dans_plex": bool(l["dans_plex"]), "score": l["score"],
-            "raisons": [f"{r['nom']} ({poste_fr(_principal(r['postes']))}, {r['n']} vus)" for r in raisons],
+            "dans_plex": bool(l["dans_plex"]), "score": round(score(liens[l["tmdb_id"]]), 1),
+            "raisons": [f"{noms[p]} ({poste_fr(poste)}, {n} vus)"
+                        for _, n, poste, p in _principaux(liens[l["tmdb_id"]])],
         })
     return resultat
 
