@@ -1,26 +1,33 @@
 """Ligne de commande : python3 -m kino <commande>."""
 
 import argparse
+from datetime import date
+from pathlib import Path
 
 from . import requetes
 from .base import ouvrir
 from .catalogue import construire
 from .config import charger
-from .sources import liste_visionnages, plex_films, trakt_notes, trakt_visionnages
-from .tmdb import TMDB
+from .sources import liste_visionnages, noter_visionnages, plex_films, trakt_notes, trakt_visionnages
+from .tmdb import TMDB, choisir
 
 
 def cmd_sync(con, config, args):
     avec_trakt = bool(config.trakt_client_id) and not args.sans_trakt
     avec_plex = bool(config.plex_url) and not args.sans_plex
-    liste = list(liste_visionnages(config.vus))
-    if not (avec_trakt or avec_plex or liste):
+    if not (avec_trakt or avec_plex or Path(config.vus).is_file()):
         raise SystemExit("Aucune source : renseigner Trakt (TRAKT_CLIENT_ID, TRAKT_UTILISATEUR)"
                          f" ou Plex (PLEX_URL, PLEX_JETON) dans .env, ou remplir {config.vus}")
     tmdb = TMDB(con, config, fraicheur_jours=args.fraicheur)
     plex = list(plex_films(config)) if avec_plex else []
     if plex:
         print(f"Plex : {len(plex)} films, dont {sum(p['vu'] for p in plex)} vus")
+        # Plex oublie un film vu dès qu'il quitte le serveur : la liste, elle, le garde.
+        notes = noter_visionnages(config.vus, [
+            (p["tmdb"], p["date"][:10], p["titre"]) for p in plex if p["vu"] and p["tmdb"]])
+        if notes:
+            print(f"{notes} films vus sur Plex notés dans {config.vus}")
+    liste = list(liste_visionnages(config.vus))
     visionnages = list(trakt_visionnages(config)) if avec_trakt else []
     if avec_trakt:
         print(f"Trakt : {len(visionnages)} visionnages")
@@ -39,6 +46,38 @@ def cmd_sync(con, config, args):
     if ignores:
         print(f"{len(ignores)} titres sans identifiant TMDB, laissés de côté : " + ", ".join(ignores[:20]))
     cmd_stats(con, config, args)
+
+
+def cmd_ajouter(con, config, args):
+    tmdb = TMDB(con, config)
+    if args.titre.isdigit():
+        film = tmdb.film(int(args.titre))
+        candidats = [film] if film else []
+    else:
+        # Les plus connus d'abord : le film de 1988 avant ses remakes télévisés.
+        candidats = sorted(tmdb.chercher(args.titre, args.annee),
+                           key=lambda f: -(f.get("vote_count") or 0))[:8]
+        film = choisir(candidats, args.titre, args.annee)
+    if not candidats:
+        raise SystemExit(f"Rien trouvé sur TMDB pour « {args.titre} »")
+    if not film:
+        for i, f in enumerate(candidats, 1):
+            original = f" / {f['original_title']}" if f.get("original_title") != f.get("title") else ""
+            print(f"{i}. {f.get('title')}{original} ({(f.get('release_date') or '????')[:4]})")
+        try:
+            reponse = input("Numéro (Entrée pour annuler) : ").strip()
+        except EOFError:
+            reponse = ""
+        if not (reponse.isdigit() and 1 <= int(reponse) <= len(candidats)):
+            raise SystemExit("Rien ajouté.")
+        film = candidats[int(reponse) - 1]
+    quand = "" if args.sans_date else (args.date or date.today()).isoformat()
+    libelle = f"{film.get('title')} ({(film.get('release_date') or '????')[:4]})"
+    if noter_visionnages(config.vus, [(film["id"], quand, film.get("title"))]):
+        print(f"Ajouté à {config.vus} : {libelle}, " + (f"vu le {quand}" if quand else "sans date")
+              + ". Le catalogue suivra au prochain sync.")
+    else:
+        print(f"Déjà dans {config.vus} : {libelle}" + (f" le {quand}" if quand else ""))
 
 
 def cmd_stats(con, config, args):
@@ -84,6 +123,14 @@ def main(argv=None):
     s.add_argument("--sans-plex", action="store_true")
     s.add_argument("--sans-trakt", action="store_true")
     s.set_defaults(action=cmd_sync)
+
+    s = sous.add_parser("ajouter", help="noter un film vu dans la liste (vus.tsv)")
+    s.add_argument("titre", help="titre, ou identifiant TMDB")
+    s.add_argument("--annee", type=int, help="année de sortie, pour départager")
+    quand = s.add_mutually_exclusive_group()
+    quand.add_argument("--date", type=date.fromisoformat, help="date du visionnage, AAAA-MM-JJ (aujourd'hui)")
+    quand.add_argument("--sans-date", action="store_true", help="vu, sans savoir quand")
+    s.set_defaults(action=cmd_ajouter)
 
     sous.add_parser("stats", help="taille du catalogue").set_defaults(action=cmd_stats)
 

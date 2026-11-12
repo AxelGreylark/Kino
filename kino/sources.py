@@ -78,6 +78,27 @@ def liste_visionnages(chemin):
         yield {"tmdb": int(ident), "titre": titre.strip(), "date": date.strip(), "source": "liste"}
 
 
+ENTETE_LISTE = ("# Films vus saisis à la main : identifiant TMDB, date (vide si inconnue),"
+                " titre (pour mémoire), séparés par des tabulations.\n")
+
+
+def noter_visionnages(chemin, lignes):
+    """Ajoute à la liste les visionnages (tmdb, date, titre) qu'elle n'a pas encore.
+    Renvoie le nombre de lignes ajoutées."""
+    connus = {(v["tmdb"], v["date"]) for v in liste_visionnages(chemin)}
+    nouvelles = []
+    for tmdb_id, date, titre in lignes:
+        if (tmdb_id, date) not in connus:
+            connus.add((tmdb_id, date))
+            nouvelles.append(f"{tmdb_id}\t{date}\t{titre}\n")
+    if nouvelles:
+        fichier = Path(chemin)
+        neuf = not fichier.is_file()
+        with fichier.open("a", encoding="utf-8") as sortie:
+            sortie.write((ENTETE_LISTE if neuf else "") + "".join(nouvelles))
+    return len(nouvelles)
+
+
 def _ids_plex(film):
     ids = {}
     for guid in film.get("Guid") or []:

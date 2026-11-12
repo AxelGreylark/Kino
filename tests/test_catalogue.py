@@ -8,8 +8,8 @@ from kino import requetes
 from kino.base import ouvrir
 from kino.catalogue import construire
 from kino.config import Config
-from kino.sources import liste_visionnages, plex_films, trakt_visionnages
-from kino.tmdb import TMDB
+from kino.sources import liste_visionnages, noter_visionnages, plex_films, trakt_visionnages
+from kino.tmdb import TMDB, choisir
 
 
 def equipe(*membres):
@@ -229,6 +229,37 @@ class Liste(unittest.TestCase):
             "SELECT film_id, date, source FROM visionnage ORDER BY film_id")],
             [(1, "2024-03-10", "liste"), (3, "", "liste")])
         self.assertEqual(requetes.stats(con)["films vus"], 2)
+
+
+    def test_noter(self):
+        dossier = tempfile.TemporaryDirectory()
+        self.addCleanup(dossier.cleanup)
+        chemin = Path(dossier.name) / "vus.tsv"
+        self.assertEqual(noter_visionnages(chemin, [(1, "2024-03-10", "Sicario"), (3, "", "Skyfall")]), 2)
+        self.assertTrue(chemin.read_text(encoding="utf-8").startswith("#"))
+        # Déjà noté le même jour : rien ; autre jour : un nouveau visionnage.
+        self.assertEqual(noter_visionnages(chemin, [(1, "2024-03-10", "Sicario"), (1, "2025-01-01", "Sicario")]), 1)
+        self.assertEqual([(v["tmdb"], v["date"]) for v in liste_visionnages(chemin)],
+                         [(1, "2024-03-10"), (3, ""), (1, "2025-01-01")])
+
+
+class Choix(unittest.TestCase):
+    RESULTATS = [
+        {"id": 1, "title": "Ghost in the Shell", "original_title": "攻殻機動隊", "release_date": "1995-11-18"},
+        {"id": 2, "title": "Ghost in the Shell", "original_title": "Ghost in the Shell", "release_date": "2017-03-29"},
+        {"id": 3, "title": "Le Tombeau des lucioles", "original_title": "火垂るの墓", "release_date": "1988-04-16"},
+    ]
+
+    def test_titre_exact_et_unique(self):
+        self.assertEqual(choisir(self.RESULTATS, "le tombeau des LUCIOLES")["id"], 3)
+        self.assertEqual(choisir(self.RESULTATS, "火垂るの墓")["id"], 3)
+
+    def test_homonymes_departages_par_l_annee(self):
+        self.assertIsNone(choisir(self.RESULTATS, "Ghost in the Shell"))
+        self.assertEqual(choisir(self.RESULTATS, "Ghost in the Shell", 1995)["id"], 1)
+
+    def test_titre_approchant(self):
+        self.assertIsNone(choisir(self.RESULTATS, "Tombeau"))
 
 
 class Trakt(unittest.TestCase):

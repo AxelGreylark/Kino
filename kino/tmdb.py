@@ -1,6 +1,8 @@
 """TMDB : films, personnes, sagas. Toute réponse passe par le cache."""
 
 import json
+import re
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
@@ -93,7 +95,33 @@ class TMDB:
         chemin, params = self.demande_saga(saga_id)
         return self.obtenir(chemin, **params)
 
+    def chercher(self, titre, annee=None):
+        """Films dont le titre ressemble. Jamais mis en cache : un film tout juste
+        ajouté à TMDB doit pouvoir être trouvé tout de suite."""
+        params = {"query": titre, "language": self.config.langue}
+        if annee:
+            params["primary_release_year"] = annee
+        return (self._telecharger("/search/movie", params) or {}).get("results") or []
+
     def trouver_par_imdb(self, imdb_id):
         corps = self.obtenir(f"/find/{imdb_id}", external_source="imdb_id") or {}
         films = corps.get("movie_results") or []
         return films[0]["id"] if films else None
+
+
+def _sans_accents(texte):
+    texte = unicodedata.normalize("NFD", (texte or "").casefold())
+    texte = "".join(c for c in texte if unicodedata.category(c) != "Mn")
+    return re.sub(r"[\W_]+", " ", texte).strip()  # \W garde les lettres non latines (japonais…)
+
+
+def choisir(resultats, titre, annee=None):
+    """Le film voulu s'il n'y a pas de doute : un seul résultat porte exactement ce titre
+    (français ou original), et l'année demandée. Sinon None : il faut demander."""
+    cherche = _sans_accents(titre)
+    exacts = [
+        f for f in resultats
+        if cherche in (_sans_accents(f.get("title")), _sans_accents(f.get("original_title")))
+        and (not annee or (f.get("release_date") or "")[:4] == str(annee))
+    ]
+    return exacts[0] if len(exacts) == 1 else None

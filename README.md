@@ -39,7 +39,17 @@ tabulations : identifiant TMDB, date (vide si inconnue), titre pour mémoire.
 ```
 
 Elle sert aux films vus ailleurs, et à ceux que Plex a oubliés : Plex ne marque
-« vu » que les films encore présents sur le serveur.
+« vu » que les films encore présents sur le serveur. Pour ne plus en perdre,
+`sync` y recopie chaque film vu sur Plex, avec sa date.
+
+Pour y ajouter un film sans ouvrir le fichier :
+
+```sh
+python3 -m kino ajouter "Perfect Days"                 # vu aujourd'hui
+python3 -m kino ajouter "Ghost in the Shell" --annee 1995 --sans-date
+python3 -m kino ajouter "Heat" --date 2024-06-01        # en cas de doute, la liste des candidats s'affiche
+python3 -m kino ajouter 9323                           # par identifiant TMDB
+```
 
 ## Les questions
 
