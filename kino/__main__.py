@@ -6,16 +6,17 @@ from . import requetes
 from .base import ouvrir
 from .catalogue import construire
 from .config import charger
-from .sources import plex_films, trakt_notes, trakt_visionnages
+from .sources import liste_visionnages, plex_films, trakt_notes, trakt_visionnages
 from .tmdb import TMDB
 
 
 def cmd_sync(con, config, args):
     avec_trakt = bool(config.trakt_client_id) and not args.sans_trakt
     avec_plex = bool(config.plex_url) and not args.sans_plex
-    if not (avec_trakt or avec_plex):
+    liste = list(liste_visionnages(config.vus))
+    if not (avec_trakt or avec_plex or liste):
         raise SystemExit("Aucune source : renseigner Trakt (TRAKT_CLIENT_ID, TRAKT_UTILISATEUR)"
-                         " ou Plex (PLEX_URL, PLEX_JETON) dans .env")
+                         f" ou Plex (PLEX_URL, PLEX_JETON) dans .env, ou remplir {config.vus}")
     tmdb = TMDB(con, config, fraicheur_jours=args.fraicheur)
     plex = list(plex_films(config)) if avec_plex else []
     if plex:
@@ -23,6 +24,9 @@ def cmd_sync(con, config, args):
     visionnages = list(trakt_visionnages(config)) if avec_trakt else []
     if avec_trakt:
         print(f"Trakt : {len(visionnages)} visionnages")
+    if liste:
+        print(f"{config.vus} : {len(liste)} visionnages")
+    visionnages += liste
     if not visionnages and not any(p["vu"] for p in plex):
         raise SystemExit("Aucun film vu dans les sources lues. Le catalogue n'a pas été modifié.")
     ignores = construire(

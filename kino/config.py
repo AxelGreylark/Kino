@@ -16,6 +16,7 @@ class Config:
     plex_jeton: str = ""
     langue: str = "fr-FR"
     base: str = "kino.sqlite"
+    vus: str = "vus.tsv"
 
 
 def lire_env(chemin):
@@ -45,4 +46,5 @@ def charger(env=None, fichier=".env"):
         plex_jeton=v.get("PLEX_JETON", ""),
         langue=v.get("KINO_LANGUE", "") or "fr-FR",
         base=v.get("KINO_BASE", "") or "kino.sqlite",
+        vus=v.get("KINO_VUS", "") or "vus.tsv",
     )

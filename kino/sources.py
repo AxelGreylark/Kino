@@ -1,7 +1,8 @@
-"""Films vus : Trakt (fait foi) et Plex (complément)."""
+"""Films vus : Trakt (fait foi), Plex (complément) et liste saisie à la main."""
 
 import re
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import quote
 
 from .reseau import lire_json
@@ -60,6 +61,21 @@ def trakt_notes(config, lire=lire_json):
         ids = (element.get("movie") or {}).get("ids") or {}
         if ids.get("tmdb") and element.get("rating"):
             yield {"tmdb": ids["tmdb"], "note": element["rating"], "date": element.get("rated_at")}
+
+
+def liste_visionnages(chemin):
+    """Films vus saisis à la main, un par ligne : identifiant TMDB, date, titre,
+    séparés par des tabulations. La date peut rester vide : vu, sans savoir quand."""
+    fichier = Path(chemin)
+    if not fichier.is_file():
+        return
+    for numero, ligne in enumerate(fichier.read_text(encoding="utf-8").splitlines(), 1):
+        if not ligne.strip() or ligne.startswith("#"):
+            continue
+        ident, date, titre = (ligne.split("\t") + ["", ""])[:3]
+        if not ident.strip().isdigit():
+            raise SystemExit(f"{chemin}, ligne {numero} : identifiant TMDB attendu, « {ident} » trouvé")
+        yield {"tmdb": int(ident), "titre": titre.strip(), "date": date.strip(), "source": "liste"}
 
 
 def _ids_plex(film):

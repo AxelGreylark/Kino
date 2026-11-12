@@ -1,12 +1,14 @@
 """Le catalogue se construit sans réseau, à partir de réponses TMDB factices."""
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from kino import requetes
 from kino.base import ouvrir
 from kino.catalogue import construire
 from kino.config import Config
-from kino.sources import plex_films, trakt_visionnages
+from kino.sources import liste_visionnages, plex_films, trakt_visionnages
 from kino.tmdb import TMDB
 
 
@@ -174,6 +176,36 @@ class Plex(unittest.TestCase):
         self.assertEqual(films[0], {"tmdb": 273481, "imdb": "tt3397884", "titre": "Sicario",
                                     "vu": True, "date": "2023-11-14T22:13:20Z"})
         self.assertEqual((films[1]["tmdb"], films[1]["vu"]), (None, False))
+
+
+class Liste(unittest.TestCase):
+    def ecrire(self, texte):
+        dossier = tempfile.TemporaryDirectory()
+        self.addCleanup(dossier.cleanup)
+        chemin = Path(dossier.name) / "vus.tsv"
+        chemin.write_text(texte, encoding="utf-8")
+        return chemin
+
+    def test_lecture(self):
+        chemin = self.ecrire("# commentaire\n\n1\t2024-03-10\tSicario\n3\t\tSkyfall\n2\n")
+        self.assertEqual(list(liste_visionnages(chemin)), [
+            {"tmdb": 1, "titre": "Sicario", "date": "2024-03-10", "source": "liste"},
+            {"tmdb": 3, "titre": "Skyfall", "date": "", "source": "liste"},
+            {"tmdb": 2, "titre": "", "date": "", "source": "liste"},
+        ])
+
+    def test_fichier_absent_ou_mal_forme(self):
+        self.assertEqual(list(liste_visionnages("nulle-part.tsv")), [])
+        with self.assertRaises(SystemExit):
+            list(liste_visionnages(self.ecrire("Sicario\t2024-03-10\n")))
+
+    def test_vu_sans_date(self):
+        con, *_ = catalogue(list(liste_visionnages(self.ecrire("1\t2024-03-10\tSicario\n3\t\tSkyfall\n"))))
+        self.addCleanup(con.close)
+        self.assertEqual([tuple(l) for l in con.execute(
+            "SELECT film_id, date, source FROM visionnage ORDER BY film_id")],
+            [(1, "2024-03-10", "liste"), (3, "", "liste")])
+        self.assertEqual(requetes.stats(con)["films vus"], 2)
 
 
 class Trakt(unittest.TestCase):

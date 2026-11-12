@@ -116,8 +116,9 @@ def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, journ
 
     for v in visionnages:
         tmdb_id = identifiant(v)
-        if tmdb_id and v.get("date"):
-            vus.setdefault(tmdb_id, set()).add((v["date"], "trakt"))
+        # Une date vide (liste saisie à la main) compte : vu, sans savoir quand.
+        if tmdb_id and v.get("date") is not None:
+            vus.setdefault(tmdb_id, set()).add((v["date"], v.get("source", "trakt")))
     for p in plex:
         tmdb_id = identifiant(p)
         if not tmdb_id:

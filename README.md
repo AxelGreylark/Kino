@@ -27,7 +27,19 @@ Il faut :
   « Voir les infos » → « Voir le XML » ; le jeton est à la fin de l'adresse de
   la page, après `X-Plex-Token=`.
 
-Trakt et Plex sont chacun facultatifs, mais il en faut au moins un.
+Trakt et Plex sont chacun facultatifs, mais il faut au moins une source.
+
+Une troisième source se passe de tout compte : **`vus.tsv`**, une liste saisie à la
+main (jamais versionnée). Une ligne par visionnage, colonnes séparées par des
+tabulations : identifiant TMDB, date (vide si inconnue), titre pour mémoire.
+
+```
+9323		Ghost in the Shell
+976893	2024-03-10	Perfect Days
+```
+
+Elle sert aux films vus ailleurs, et à ceux que Plex a oubliés : Plex ne marque
+« vu » que les films encore présents sur le serveur.
 
 ## Les questions
 
@@ -66,7 +78,7 @@ base : les notes vivront dans une base à part.
 | `film` | un film ; `complet = 1` si son générique entier est chargé |
 | `personne` | une personne ; `filmographie = 1` si toute sa filmographie est chargée |
 | `credit` | film, personne, département, poste, rôle ; `cle = 1` pour les postes clés |
-| `visionnage` | film, date, source (`trakt` ou `plex`) |
+| `visionnage` | film, date, source (`trakt`, `plex` ou `liste`) ; date vide : vu, sans savoir quand |
 | `note` | note Trakt sur 10 |
 | `lien_film` | lien entre deux films (pour l'instant : `saga`) |
 | `vu` (vue) | films vus, nombre de fois, dernière date |
