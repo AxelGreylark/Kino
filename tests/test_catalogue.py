@@ -8,7 +8,8 @@ from kino import requetes
 from kino.base import ouvrir
 from kino.catalogue import construire
 from kino.config import Config
-from kino.sources import liste_visionnages, noter_visionnages, plex_films, trakt_visionnages
+from kino.sources import (liste_visionnages, noter_visionnages, plex_films, plex_historique,
+                          trakt_visionnages)
 from kino.tmdb import TMDB, choisir
 
 
@@ -260,6 +261,35 @@ class Choix(unittest.TestCase):
 
     def test_titre_approchant(self):
         self.assertIsNone(choisir(self.RESULTATS, "Tombeau"))
+
+
+class PlexCompte(unittest.TestCase):
+    def test_historique_en_ligne(self):
+        pages = {
+            None: {"nodes": [
+                {"date": "2026-11-12T10:47:12Z", "metadataItem": {"id": "a", "title": "Raiders", "type": "MOVIE"}},
+                {"date": "2026-11-11T21:03:00Z", "metadataItem": {"id": "e", "title": "Épisode", "type": "EPISODE"}},
+            ], "pageInfo": {"hasNextPage": True, "endCursor": "p2"}},
+            "p2": {"nodes": [
+                {"date": "2026-11-10T09:00:00Z", "metadataItem": {"id": "b", "title": "Sans guid", "type": "MOVIE"}},
+                {"date": "2024-05-18T14:56:00Z", "metadataItem": {"id": "c", "title": "Trop ancien", "type": "MOVIE"}},
+            ], "pageInfo": {"hasNextPage": True, "endCursor": "p3"}},
+        }
+        demandes = []
+
+        def lire(url, entetes=None, corps=None):
+            demandes.append(url)
+            if corps is not None:
+                return {"data": {"activityFeed": pages[corps["variables"]["apres"]]}}
+            guids = {"a": [{"id": "imdb://tt0082971"}, {"id": "tmdb://85"}], "b": []}[url.split("/")[-1].split("?")[0]]
+            return {"MediaContainer": {"Metadata": [{"Guid": guids}]}}
+
+        films = list(plex_historique(Config(plex_jeton="x"), "2026-11-01", lire))
+        self.assertEqual([(f["tmdb"], f["titre"], f["date"]) for f in films],
+                         [(85, "Raiders", "2026-11-12T10:47:12Z"), (None, "Sans guid", "2026-11-10T09:00:00Z")])
+        # Arrêt au premier élément antérieur à la date : ni sa fiche ni la page suivante.
+        self.assertFalse([u for u in demandes if u.endswith("/c?includeGuids=1")])
+        self.assertEqual(sum(1 for u in demandes if "community" in u), 2)
 
 
 class Trakt(unittest.TestCase):

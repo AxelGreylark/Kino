@@ -17,11 +17,15 @@ def sans_secret(url):
     return re.sub(r"(api_key|X-Plex-Token)=[^&]+", r"\1=…", url)
 
 
-def lire_json(url, entetes=None, essais=5, attente=time.sleep):
-    """Renvoie le JSON décodé, ou None si la ressource n'existe pas (404)."""
-    requete = urllib.request.Request(
-        url, headers={"User-Agent": AGENT, "Accept": "application/json", **(entetes or {})}
-    )
+def lire_json(url, entetes=None, essais=5, attente=time.sleep, corps=None):
+    """Renvoie le JSON décodé, ou None si la ressource n'existe pas (404).
+    Avec un corps, la requête part en POST, le corps encodé en JSON."""
+    entetes = {"User-Agent": AGENT, "Accept": "application/json", **(entetes or {})}
+    donnees = None
+    if corps is not None:
+        donnees = json.dumps(corps).encode()
+        entetes["Content-Type"] = "application/json"
+    requete = urllib.request.Request(url, data=donnees, headers=entetes)
     derniere = None
     for essai in range(essais):
         try:

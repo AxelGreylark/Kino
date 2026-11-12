@@ -8,6 +8,12 @@ from urllib.parse import quote
 from .reseau import lire_json
 
 TRAKT = "https://api.trakt.tv"
+PLEX_COMMUNAUTE = "https://community.plex.tv/api"
+PLEX_METADONNEES = "https://metadata.provider.plex.tv/library/metadata"
+FIL_PLEX = """query ($apres: String) {
+  activityFeed(first: 100, after: $apres, types: [WATCH_HISTORY]) {
+    nodes { date ... on ActivityWatchHistory { metadataItem { id title type } } }
+    pageInfo { hasNextPage endCursor } } }"""
 
 
 def _entetes_trakt(config):
@@ -132,3 +138,32 @@ def plex_films(config, lire=lire_json):
                 if vu
                 else None,
             }
+
+
+def plex_historique(config, depuis, lire=lire_json):
+    """Films marqués vus dans le compte plex.tv à partir de la date « depuis » (AAAA-MM-JJ),
+    y compris ceux qui ne sont pas sur le serveur : {tmdb, imdb, titre, date}.
+    Le fil d'activité va du plus récent au plus ancien."""
+    entetes = {"X-Plex-Token": config.plex_jeton}
+    apres = None
+    while True:
+        reponse = lire(PLEX_COMMUNAUTE, entetes, corps={"query": FIL_PLEX, "variables": {"apres": apres}})
+        fil = ((reponse or {}).get("data") or {}).get("activityFeed") or {}
+        for element in fil.get("nodes") or []:
+            if element["date"][:10] < depuis:
+                return
+            item = element.get("metadataItem") or {}
+            if item.get("type") != "MOVIE":
+                continue
+            fiche = lire(f"{PLEX_METADONNEES}/{item['id']}?includeGuids=1", entetes) or {}
+            ids = _ids_plex(((fiche.get("MediaContainer") or {}).get("Metadata") or [{}])[0])
+            yield {
+                "tmdb": int(ids["tmdb"]) if ids.get("tmdb", "").isdigit() else None,
+                "imdb": ids.get("imdb"),
+                "titre": item.get("title"),
+                "date": element["date"],
+            }
+        page = fil.get("pageInfo") or {}
+        if not page.get("hasNextPage"):
+            return
+        apres = page["endCursor"]

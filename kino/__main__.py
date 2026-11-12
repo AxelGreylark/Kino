@@ -8,7 +8,8 @@ from . import requetes
 from .base import ouvrir
 from .catalogue import construire
 from .config import charger
-from .sources import liste_visionnages, noter_visionnages, plex_films, trakt_notes, trakt_visionnages
+from .sources import (liste_visionnages, noter_visionnages, plex_films, plex_historique,
+                      trakt_notes, trakt_visionnages)
 from .tmdb import TMDB, choisir
 
 
@@ -27,6 +28,15 @@ def cmd_sync(con, config, args):
             (p["tmdb"], p["date"][:10], p["titre"]) for p in plex if p["vu"] and p["tmdb"]])
         if notes:
             print(f"{notes} films vus sur Plex notés dans {config.vus}")
+    if avec_plex and config.plex_depuis:
+        compte = list(plex_historique(config, config.plex_depuis))
+        notes = noter_visionnages(config.vus, [
+            (v["tmdb"], v["date"][:10], v["titre"]) for v in compte if v["tmdb"]])
+        print(f"Compte Plex : {len(compte)} films marqués vus depuis le {config.plex_depuis},"
+              f" {notes} nouveaux notés dans {config.vus}")
+        sans = [v["titre"] for v in compte if not v["tmdb"]]
+        if sans:
+            print("  sans identifiant TMDB, laissés de côté : " + ", ".join(sans))
     liste = list(liste_visionnages(config.vus))
     visionnages = list(trakt_visionnages(config)) if avec_trakt else []
     if avec_trakt:

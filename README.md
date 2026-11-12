@@ -27,6 +27,11 @@ Il faut :
   « Voir les infos » → « Voir le XML » ; le jeton est à la fin de l'adresse de
   la page, après `X-Plex-Token=`.
 
+Avec `PLEX_DEPUIS=AAAA-MM-JJ`, `sync` lit aussi l'historique en ligne du compte
+plex.tv, à partir de cette date : les films marqués vus dans l'app Plex, même
+absents du serveur (recherche, onglet « Découvrir »). Ils sont recopiés dans
+`vus.tsv`. La date évite de reprendre un vieil historique déjà trié à la main.
+
 Trakt et Plex sont chacun facultatifs, mais il faut au moins une source.
 
 Une troisième source se passe de tout compte : **`vus.tsv`**, une liste saisie à la
