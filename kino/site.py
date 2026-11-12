@@ -65,10 +65,8 @@ class Donnees:
             self.sagas[l["film_b"]].add(l["film_a"])
         films, self.liens, self.noms = requetes.liens_a_voir(con, votes_min=0, aujourdhui=aujourdhui)
         self.scores = {i: requetes.score(self.liens[i]) for i in films}
-        # Combien de mes œuvres chaque personne a faites à un poste clé (une saga compte pour un).
-        self.oeuvres_cles = {l["personne_id"]: l["n"] for l in con.execute(
-            """SELECT personne_id, COUNT(DISTINCT oeuvre) AS n FROM credit JOIN vu USING (film_id)
-               WHERE cle = 1 GROUP BY personne_id""")}
+        # Mes œuvres de chaque personne à un poste clé (une saga compte pour une).
+        self.oeuvres_vues = requetes.oeuvres_vues(con)
         self.a_voir = requetes.a_voir(con, limite=50, aujourdhui=aujourdhui)
         # Une page pour qui compte : un poste clé, une filmographie, ou plusieurs films.
         self.avec_page = {
@@ -143,12 +141,14 @@ def page(titre, corps, accueil=False):
 def _liens_film_vu(d, film_id, nombre=3):
     """Les personnes qui relient un film vu à mes autres films vus, les plus fortes d'abord :
     [(personne, poste, [autres films vus])]."""
-    meilleurs = {}
+    meilleurs, anime = {}, requetes.est_anime(d.films[film_id].get("genres"))
     for c in d.credits_film[film_id]:
         if not c["cle"]:
             continue
         autres = sorted({a["film_id"] for a in d.credits_personne[c["personne_id"]]
-                         if a["film_id"] in d.vus and a["film_id"] != film_id})
+                         if a["film_id"] in d.vus and a["film_id"] != film_id and requetes.relie(
+                             a["poste"], requetes.est_anime(d.films[a["film_id"]].get("genres")),
+                             c["poste"], anime)})
         valeur = POIDS_POSTES.get(c["poste"], 0) * math.sqrt(len(autres) + 1)
         if autres and valeur > meilleurs.get(c["personne_id"], (0,))[0]:
             meilleurs[c["personne_id"]] = (valeur, c["poste"], autres)
@@ -189,26 +189,37 @@ def _titre_et_autres(d, films, de="de tes films"):
     return f'<a href="{_url_film(films[0])}">{escape(d.titre(films[0]))}</a>{autres}'
 
 
-def _exemple(d, p, poste, sauf):
+def _relies(d, p, films, poste, film):
+    """Ceux de ces films vus qui relient le film à la personne (voir requetes.relie)."""
+    if film is None:
+        return films
+    anime = requetes.est_anime(d.films.get(film, {}).get("genres"))
+    return [i for i in films if any(
+        c["film_id"] == i and c["cle"] and requetes.relie(
+            c["poste"], requetes.est_anime(d.films[i].get("genres")), poste, anime)
+        for c in d.credits_personne[p])]
+
+
+def _exemple(d, p, poste, film):
     """« , comme Belle et 4 autres de tes films » quand la personne tenait déjà ce poste
     dans mes films ; sinon ce qu'on connaît d'elle, sans laisser croire au même poste."""
-    memes = _films_cles_vus(d, p, sauf, poste)
+    memes = _relies(d, p, _films_cles_vus(d, p, film, poste), poste, film)
     if memes:
         return ", comme " + _titre_et_autres(d, memes)
-    autres = _films_cles_vus(d, p, sauf)
+    autres = _relies(d, p, _films_cles_vus(d, p, film), poste, film)
     if not autres:
         return ""
     postes = sorted({poste_fr(c["poste"]) for c in d.credits_personne[p] if c["film_id"] in autres and c["cle"]})
     return f" ; tu as déjà vu {_titre_et_autres(d, autres, 'de ses films')} ({', '.join(postes)})"
 
 
-def phrase_liens(d, liens, sauf=None):
+def phrase_liens(d, liens, film=None):
     """Les liens d'un film en une phrase : le premier avec un exemple, les suivants en bref.
-    liens : [(personne, poste)]."""
+    liens : [(personne, poste)] ; film : celui dont on parle, jamais cité en exemple."""
     if not liens:
         return ""
     (p, poste), *suite = liens
-    debut = f"{_lien_personne(d, p)} {VERBES.get(poste, 'y participe')}{_exemple(d, p, poste, sauf)}"
+    debut = f"{_lien_personne(d, p)} {VERBES.get(poste, 'y participe')}{_exemple(d, p, poste, film)}"
     if not suite:
         return debut + "."
     bref = [f"{_lien_personne(d, q)} {VERBES.get(r, 'y participe')}" for q, r in suite]
@@ -228,7 +239,7 @@ def _carte_film_vu(d, film_id, etiquette):
     f = d.films[film_id]
     liens = [(p, poste) for p, poste, _ in _liens_film_vu(d, film_id, 2)]
     return _carte(_url_film(film_id), _image(f.get("affiche"), "w342", "affiche", f["titre"]),
-                  etiquette, f["titre"], f.get("annee"), phrase_liens(d, liens, sauf=film_id))
+                  etiquette, f["titre"], f.get("annee"), phrase_liens(d, liens, film=film_id))
 
 
 def _a_decouvrir(d, p, postes):
@@ -273,7 +284,7 @@ def _carte_recommande(d, i, etiquette="Recommandé"):
     f = d.films[i]
     liens = [(p, poste) for *_, poste, p in requetes._principaux(d.liens[i])]
     return _carte(_url_film(i), _image(f.get("affiche"), "w342", "affiche", f["titre"]),
-                  etiquette, f["titre"], f.get("annee"), "Recommandé car " + phrase_liens(d, liens),
+                  etiquette, f["titre"], f.get("annee"), "Recommandé car " + phrase_liens(d, liens, film=i),
                   plex=f.get("dans_plex"))
 
 
@@ -348,9 +359,11 @@ def a_l_affiche(d):
             continue
         postes = defaultdict(list)
         for c in d.credits_film[i]:
-            if c["cle"] and d.oeuvres_cles.get(c["personne_id"]):
+            if c["cle"] and c["personne_id"] in d.oeuvres_vues:
                 postes[c["personne_id"]].append(c["poste"])
-        liens = [(d.oeuvres_cles[p], requetes.poids_poste(ps), p) for p, ps in postes.items()]
+        anime = requetes.est_anime(f.get("genres"))
+        liens = [(requetes.compter(d.oeuvres_vues[p], poste, anime), poste, p)
+                 for p, poste in ((p, requetes.poids_poste(ps)) for p, ps in postes.items())]
         if requetes.score(liens) > 0:
             resultat.append((i, liens))
     return sorted(resultat, key=lambda e: -requetes.score(e[1]))
@@ -362,7 +375,7 @@ def _carte_en_salle(d, i, liens):
     sortie = f" · sorti le {_date_fr(f['date_sortie'])}" if f.get("date_sortie") else ""
     return _carte(_url_film(i), _image(f.get("affiche"), "w342", "affiche", f["titre"]),
                   f"En salle{sortie}", f["titre"], f.get("annee"),
-                  "Recommandé car " + phrase_liens(d, principaux))
+                  "Recommandé car " + phrase_liens(d, principaux, film=i))
 
 
 PAR_RUBRIQUE = 12

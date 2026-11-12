@@ -49,6 +49,37 @@ POIDS_POSTES = {
 }
 
 
+# Prêter sa voix à un personnage ou habiller un dessin n'est pas le même métier que jouer
+# ou costumer devant la caméra : à ces postes, l'animation ne se relie qu'à l'animation.
+ANIMATION = 16
+POSTES_PAR_NATURE = {"Actor", "Costume Design"}
+
+
+def est_anime(genres):
+    return str(ANIMATION) in (genres or "").split(",")
+
+
+def relie(poste_vu, anime_vu, poste, anime):
+    """Un film vu où la personne tenait poste_vu compte-t-il pour un film où elle tient poste ?"""
+    return anime_vu == anime or not ({poste_vu, poste} & POSTES_PAR_NATURE)
+
+
+def oeuvres_vues(con):
+    """Mes œuvres où chaque personne tient un poste clé : {personne: [(œuvre, poste, animé)]}."""
+    vues = defaultdict(list)
+    for l in con.execute(
+            """SELECT c.personne_id, c.poste, vu.oeuvre, f.genres
+               FROM credit c JOIN vu USING (film_id) JOIN film f ON f.tmdb_id = c.film_id
+               WHERE c.cle = 1"""):
+        vues[l["personne_id"]].append((l["oeuvre"], l["poste"], est_anime(l["genres"])))
+    return vues
+
+
+def compter(vues, poste, anime):
+    """Combien de ces œuvres vues relient un film, animé ou non, où la personne tient ce poste."""
+    return len({o for o, p, a in vues if relie(p, a, poste, anime)})
+
+
 def poids_poste(postes):
     """Le poste qui compte le plus parmi ceux d'une personne sur un film."""
     return max(postes, key=lambda p: POIDS_POSTES.get(p, 0))
@@ -171,25 +202,24 @@ def liens_a_voir(con, votes_min=20, aujourdhui=None):
     aujourdhui = aujourdhui or date.today().isoformat()
     ecartes = " AND ".join(
         f"',' || COALESCE(f.genres, '') || ',' NOT LIKE '%,{g},%'" for g in GENRES_ECARTES)
+    vues = oeuvres_vues(con)
     lignes = con.execute(
-        f"""WITH poids AS (
-               SELECT personne_id, COUNT(DISTINCT oeuvre) AS n
-               FROM credit JOIN vu USING (film_id) WHERE cle = 1
-               GROUP BY personne_id HAVING n >= 2),
-           liens AS (
-               SELECT c.film_id, c.personne_id, poids.n, GROUP_CONCAT(DISTINCT c.poste) AS postes
-               FROM credit c JOIN poids USING (personne_id)
-               WHERE c.cle = 1 AND c.film_id NOT IN (SELECT film_id FROM vu)
-               GROUP BY c.film_id, c.personne_id)
-           SELECT f.tmdb_id, f.titre, f.annee, f.dans_plex, l.n, l.personne_id, l.postes, p.nom
-           FROM liens l JOIN film f ON f.tmdb_id = l.film_id JOIN personne p ON p.tmdb_id = l.personne_id
-           WHERE f.date_sortie <= ? AND COALESCE(f.votes, 0) >= ? AND {ecartes}""",
+        f"""SELECT f.tmdb_id, f.titre, f.annee, f.dans_plex, f.genres, c.personne_id,
+                  GROUP_CONCAT(DISTINCT c.poste) AS postes, p.nom
+           FROM credit c JOIN film f ON f.tmdb_id = c.film_id JOIN personne p ON p.tmdb_id = c.personne_id
+           WHERE c.cle = 1 AND c.film_id NOT IN (SELECT film_id FROM vu)
+             AND f.date_sortie <= ? AND COALESCE(f.votes, 0) >= ? AND {ecartes}
+           GROUP BY c.film_id, c.personne_id""",
         (aujourdhui, votes_min),
     ).fetchall()
     films, liens, noms = {}, defaultdict(list), {}
     for l in lignes:
+        poste = poids_poste(l["postes"].split(","))
+        n = compter(vues.get(l["personne_id"], ()), poste, est_anime(l["genres"]))
+        if n < 2:
+            continue
         films[l["tmdb_id"]] = l
-        liens[l["tmdb_id"]].append((l["n"], poids_poste(l["postes"].split(",")), l["personne_id"]))
+        liens[l["tmdb_id"]].append((n, poste, l["personne_id"]))
         noms[l["personne_id"]] = l["nom"]
     return films, liens, noms
 

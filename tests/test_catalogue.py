@@ -362,6 +362,28 @@ class EnSalle(unittest.TestCase):
         self.assertEqual(len(rubriques["À l'affiche"]), 1)
 
 
+class Animation(unittest.TestCase):
+    # Une même personne : voix dans deux films d'animation, réalisatrice d'un film en prises de vues réelles.
+    VUES = [(1, "Actor", True), (2, "Actor", True), (3, "Director", False)]
+
+    def test_voix_et_costumes_ne_relient_que_l_animation(self):
+        self.assertEqual(requetes.compter(self.VUES, "Actor", True), 2)
+        self.assertEqual(requetes.compter(self.VUES, "Actor", False), 1)
+        self.assertEqual(requetes.compter(self.VUES, "Costume Design", False), 1)
+
+    def test_les_autres_postes_traversent(self):
+        # Ses voix ne comptent pas pour un film qu'elle réalise en prises de vues réelles…
+        self.assertEqual(requetes.compter(self.VUES, "Director", False), 1)
+        # …mais réaliser compte pour l'animation comme pour le reste.
+        self.assertEqual(requetes.compter(self.VUES, "Director", True), 3)
+        self.assertTrue(requetes.relie("Editor", True, "Editor", False))
+
+    def test_genres(self):
+        self.assertTrue(requetes.est_anime("12,16,35"))
+        self.assertFalse(requetes.est_anime("161"))
+        self.assertFalse(requetes.est_anime(None))
+
+
 class Distant(unittest.TestCase):
     def test_sans_mediabox_rien_ne_part(self):
         appels = []
