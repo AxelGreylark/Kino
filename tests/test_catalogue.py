@@ -280,12 +280,13 @@ class Site(unittest.TestCase):
     def test_fil_stable_sur_la_journee(self):
         d = site.Donnees(self.con, "2026-01-01")
         self.assertEqual(site.fil(d, "2026-01-01"), site.fil(d, "2026-01-01"))
-        rubriques = {titre: cartes for titre, _, cartes in site.fil(d, "2026-01-01")}
+        rubriques = {titre: cartes for titre, _, cartes, _ in site.fil(d, "2026-01-01")}
         self.assertIn("Vu le 5 mai 2023", rubriques["Tes derniers films"][0])
         # Villeneuve : deux de mes films réalisés, Prisoners à découvrir.
         self.assertEqual(len(rubriques["Réalisateurs à suivre"]), 1)
         self.assertIn("Vus 2 sur 4", rubriques["Réalisateurs à suivre"][0])
-        self.assertIn('À découvrir : <a href="/film/4.html">Prisoners</a>', rubriques["Réalisateurs à suivre"][0])
+        self.assertIn('class="carte personne"', rubriques["Réalisateurs à suivre"][0])
+        self.assertEqual({f for t, *_, f in site.fil(d, "2026-01-01") if t.endswith("à suivre")}, {"personnes"})
         # Deakins, à l'image, chez les artisans ; Villeneuve n'y est pas une seconde fois.
         self.assertIn("Roger Deakins", "".join(rubriques["Artisans à suivre"]))
         self.assertNotIn("Denis Villeneuve</a></h2>", "".join(rubriques["Artisans à suivre"]))
@@ -316,7 +317,7 @@ class Site(unittest.TestCase):
 
     def test_phrases(self):
         d = site.Donnees(self.con, "2026-01-01")
-        recommandation = next(c for _, _, cartes in site.fil(d, "2026-01-01") for c in cartes
+        recommandation = next(c for _, _, cartes, _ in site.fil(d, "2026-01-01") for c in cartes
                               if "Recommandé car" in c)
         # Prisoners : Deakins avec un exemple tiré de mes films, Villeneuve en bref.
         self.assertIn('Recommandé car <a href="/personne/10.html">Roger Deakins</a> en signe l\'image, comme', recommandation)
@@ -358,7 +359,7 @@ class EnSalle(unittest.TestCase):
         self.assertIn("En salle · sorti le 16 décembre 2026", carte)
         self.assertIn('Recommandé car <a href="/personne/11.html">Denis Villeneuve</a> le réalise, comme', carte)
         self.assertEqual(con.execute("SELECT a_l_affiche FROM film WHERE tmdb_id = 1").fetchone()[0], 0)
-        rubriques = {t: c for t, _, c in site.fil(d, "2026-12-20")}
+        rubriques = {t: c for t, _, c, _ in site.fil(d, "2026-12-20")}
         self.assertEqual(len(rubriques["À l'affiche"]), 1)
 
 

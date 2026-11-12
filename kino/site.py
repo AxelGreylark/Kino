@@ -265,19 +265,21 @@ def a_suivre(d, postes, sauf=()):
 
 
 def _carte_a_suivre(d, p, vus, manquants, postes):
+    """Une personne : petit portrait ovale, son nom, son métier et ce qu'il reste à voir d'elle."""
     pers = d.personnes[p]
-    image = (_image(pers["photo"], "w342", "affiche", pers["nom"]) if pers.get("photo")
-             else _image(d.films[vus[0]].get("affiche"), "w342", "affiche", pers["nom"]))
+    initiales = "".join(m[0] for m in pers["nom"].split()[:2])
+    image = (_image(pers["photo"], "w185", "portrait-rond", pers["nom"]) if pers.get("photo")
+             else f'<div class="portrait-rond vide">{escape(initiales)}</div>')
     metiers = sorted({poste_fr(METIER.get(c["poste"], c["poste"])) for c in d.credits_personne[p]
                       if c["film_id"] in vus and c["poste"] in postes})
-    titres = lambda fs: ", ".join(f'<a href="{_url_film(i)}">{escape(d.titre(i))}</a>' for i in fs[:2])
-    plus = f" et {len(vus) - 2} autre{'s' if len(vus) > 3 else ''}" if len(vus) > 2 else ""
     metier = ", ".join(metiers)
-    phrase = (f"{escape(metier[:1].upper() + metier[1:])} de {titres(vus)}{plus}. "
-              f"À découvrir : {titres(manquants)}.")
     total = (f"Vus {len(vus)} sur {len(vus) + len(manquants)}" if pers.get("filmographie")
              else f"{len(vus)} de tes films")
-    return _carte(_url_personne(p), image, total, pers["nom"], "", phrase)
+    url = _url_personne(p)
+    return f"""<article class="carte personne">
+  <a class=visuel href="{url}">{image}</a>
+  <h2><a href="{url}">{escape(pers["nom"])}</a></h2>
+  <p class=etiquette>{escape(metier[:1].upper() + metier[1:])}<br>{total}</p></article>"""
 
 
 def _carte_recommande(d, i, etiquette="Recommandé"):
@@ -379,6 +381,8 @@ def _carte_en_salle(d, i, liens):
 
 
 PAR_RUBRIQUE = 12
+# Les rubriques de personnes, qui ont leur propre forme de carte.
+PERSONNALITES = {"Réalisateurs à suivre", "Artisans à suivre"}
 REALISATION = {"Director"}
 ARTISANS = {"Director of Photography", "Editor", "Production Design", "Costume Design",
             "Original Music Composer", "Screenplay", "Writer", "Story"}
@@ -393,8 +397,8 @@ def _du_jour(hasard, elements, nombre=PAR_RUBRIQUE, parmi=30):
 
 
 def fil(d, jour):
-    """L'accueil, en rubriques : [(titre, sous-titre, cartes)], les mêmes toute la journée.
-    Une rubrique vide n'est pas affichée."""
+    """L'accueil, en rubriques : [(titre, sous-titre, cartes, forme)], les mêmes toute la
+    journée ; forme vaut "films" ou "personnes". Une rubrique vide n'est pas affichée."""
     hasard = random.Random(jour)
     rubriques = []
 
@@ -428,7 +432,7 @@ def fil(d, jour):
     recents = sorted(dates, key=lambda i: dates[i], reverse=True)[:PAR_RUBRIQUE]
     rubriques.append(("Tes derniers films", "Et ce qui les relie au reste.",
                       [_carte_film_vu(d, i, f"Vu le {_date_fr(dates[i])}") for i in recents]))
-    return [r for r in rubriques if r[2]]
+    return [(*r, "personnes" if r[0] in PERSONNALITES else "films") for r in rubriques if r[2]]
 
 
 MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
@@ -445,8 +449,8 @@ def _date_fr(iso):
 def page_accueil(d, jour):
     sections = "\n".join(
         f"<section class=rubrique><h2>{escape(titre)}</h2><p class=sous-titre>{escape(sous_titre)}</p>"
-        f"<div class=rangee>{''.join(cartes)}</div></section>"
-        for titre, sous_titre, cartes in fil(d, jour))
+        f"<div class=\"rangee {forme}\">{''.join(cartes)}</div></section>"
+        for titre, sous_titre, cartes, forme in fil(d, jour))
     return page("Accueil", sections, accueil=True)
 
 
