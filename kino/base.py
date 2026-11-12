@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS film (
     votes          INTEGER,
     saga_id        INTEGER,
     saga           TEXT,
+    genres         TEXT,                       -- identifiants de genres TMDB, séparés par des virgules
     dans_plex      INTEGER NOT NULL DEFAULT 0,
     complet        INTEGER NOT NULL DEFAULT 0  -- 1 : générique entier ; 0 : connu par une filmographie
 );
@@ -103,5 +104,8 @@ def ouvrir(chemin):
 
 
 def vider_catalogue(con):
+    """Supprime puis recrée les tables du catalogue : elles suivent ainsi le schéma
+    courant. Le cache, lui, est gardé."""
     for table in TABLES_CATALOGUE:
-        con.execute(f"DELETE FROM {table}")
+        con.execute(f"DROP TABLE IF EXISTS {table}")
+    con.executescript(SCHEMA)

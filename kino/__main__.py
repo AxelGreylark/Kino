@@ -47,7 +47,7 @@ def cmd_stats(con, config, args):
 
 
 def cmd_techniciens(con, config, args):
-    for l in requetes.techniciens(con, args.n, args.departement, args.poste):
+    for l in requetes.techniciens(con, args.n, args.departement, args.poste, args.tout):
         print(f"{l['films']:>4}  {l['nom']} — {l['postes']}")
 
 
@@ -91,6 +91,7 @@ def main(argv=None):
     s.add_argument("-n", type=int, default=30)
     s.add_argument("--departement", help="nom TMDB : Camera, Editing, Sound, Art…")
     s.add_argument("--poste", help="nom TMDB : « Director of Photography », Editor…")
+    s.add_argument("--tout", action="store_true", help="tous les postes, pas seulement les postes clés")
     s.set_defaults(action=cmd_techniciens)
 
     s = sous.add_parser("duos", help="les couples qui reviennent")
@@ -99,7 +100,8 @@ def main(argv=None):
     s.add_argument("--distribution", action="store_true", help="garder aussi les couples d'interprètes")
     s.set_defaults(action=cmd_duos)
 
-    s = sous.add_parser("a-voir", help="films non vus les plus reliés aux films vus")
+    s = sous.add_parser("a-voir", help="films non vus les plus reliés aux films vus"
+                        " (sans documentaires ni téléfilms)")
     s.add_argument("-n", type=int, default=30)
     s.add_argument("--votes", type=int, default=20, help="écarter les films à moins de N votes TMDB (20)")
     s.set_defaults(action=cmd_a_voir)

@@ -45,10 +45,10 @@ Elle sert aux films vus ailleurs, et à ceux que Plex a oubliés : Plex ne marqu
 
 ```sh
 python3 -m kino stats                      # taille du catalogue
-python3 -m kino techniciens                # qui revient le plus derrière la caméra
+python3 -m kino techniciens                # qui revient le plus derrière la caméra, aux postes clés (--tout : tous)
 python3 -m kino techniciens --poste "Director of Photography"
 python3 -m kino duos                       # les couples qui reviennent
-python3 -m kino a-voir                     # films non vus les plus reliés, avec leurs raisons
+python3 -m kino a-voir                     # films non vus les plus reliés, avec leurs raisons (sans documentaires ni téléfilms)
 python3 -m kino personne "Deakins"         # filmographie, films vus cochés, « vus 7 sur 23 »
 ```
 

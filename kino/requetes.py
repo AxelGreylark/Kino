@@ -17,6 +17,10 @@ POSTES_FR = {
 }
 
 
+# Genres TMDB écartés de a-voir : making-of, documentaires promotionnels, téléfilms et épisodes.
+GENRES_ECARTES = {99: "documentaire", 10770: "téléfilm"}
+
+
 def poste_fr(poste):
     return POSTES_FR.get(poste, poste)
 
@@ -50,9 +54,12 @@ def stats(con):
     }
 
 
-def techniciens(con, limite=30, departement=None, poste=None):
-    """Qui revient le plus derrière la caméra dans mes films vus (une saga compte pour un)."""
+def techniciens(con, limite=30, departement=None, poste=None, tous=False):
+    """Qui revient le plus derrière la caméra dans mes films vus (une saga compte pour un).
+    Postes clés seulement, sauf avec tous=True."""
     filtres, params = ["c.departement != 'Acting'"], []
+    if not tous:
+        filtres.append("c.cle = 1")
     if departement:
         filtres.append("c.departement = ?")
         params.append(departement)
@@ -113,8 +120,10 @@ def duos(con, limite=30, minimum=2, avec_distribution=False):
 def a_voir(con, limite=30, votes_min=20, aujourdhui=None):
     """Films non vus les plus reliés à mes films vus, chacun avec ses raisons."""
     aujourdhui = aujourdhui or date.today().isoformat()
+    ecartes = " AND ".join(
+        f"',' || COALESCE(f.genres, '') || ',' NOT LIKE '%,{g},%'" for g in GENRES_ECARTES)
     lignes = con.execute(
-        """WITH poids AS (
+        f"""WITH poids AS (
                SELECT personne_id, COUNT(DISTINCT oeuvre) AS n
                FROM credit JOIN vu USING (film_id) WHERE cle = 1
                GROUP BY personne_id HAVING n >= 2),
@@ -126,7 +135,7 @@ def a_voir(con, limite=30, votes_min=20, aujourdhui=None):
            SELECT f.tmdb_id, f.titre, f.annee, f.dans_plex, SUM(l.n) AS score,
                   COUNT(*) AS personnes
            FROM liens l JOIN film f ON f.tmdb_id = l.film_id
-           WHERE f.date_sortie <= ? AND COALESCE(f.votes, 0) >= ?
+           WHERE f.date_sortie <= ? AND COALESCE(f.votes, 0) >= ? AND {ecartes}
            GROUP BY f.tmdb_id ORDER BY score DESC, personnes DESC, f.titre LIMIT ?""",
         (aujourdhui, votes_min, limite),
     ).fetchall()

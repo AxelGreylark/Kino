@@ -37,8 +37,8 @@ def filmographie(personne, *films):
     ident, nom, departement, poste = personne
     return {"id": ident, "name": nom, "known_for_department": departement, "biography": "",
             "movie_credits": {"cast": [], "crew": [
-                {"id": i, "title": t, "release_date": d, "vote_count": v,
-                 "department": departement, "job": poste} for i, t, d, v in films]}}
+                {"id": i, "title": t, "release_date": d, "vote_count": v, "genre_ids": g[0] if g else [],
+                 "department": departement, "job": poste} for i, t, d, v, *g in films]}}
 
 
 VUS = [(1, "Sicario", "2015-09-17", 900), (2, "Blade Runner 2049", "2017-10-04", 900)]
@@ -47,7 +47,8 @@ PERSONNES = {
                      (4, "Prisoners", "2013-09-18", 900), (5, "Projet annoncé", "", 0),
                      (6, "Film futur", "2999-01-01", 900)),
     11: filmographie(VILLENEUVE, *VUS, (4, "Prisoners", "2013-09-18", 900),
-                     (7, "Court confidentiel", "1994-01-01", 3)),
+                     (7, "Court confidentiel", "1994-01-01", 3),
+                     (9, "Making-of", "2016-01-01", 900, [99]), (14, "Téléfilm", "1998-01-01", 900, [10770])),
     12: filmographie(WALKER, *VUS),
 }
 SAGAS = {90: {"id": 90, "parts": [
@@ -105,6 +106,9 @@ class Catalogue(unittest.TestCase):
         premier = requetes.techniciens(self.con)[0]
         self.assertEqual((premier["nom"], premier["films"], premier["postes"]), ("Roger Deakins", 3, "image"))
         self.assertEqual([l["nom"] for l in requetes.techniciens(self.con, poste="Editor")], ["Joe Walker"])
+        # Le machiniste n'est pas à un poste clé : seulement avec tous=True.
+        self.assertNotIn("Un Machiniste", [l["nom"] for l in requetes.techniciens(self.con)])
+        self.assertIn("Un Machiniste", [l["nom"] for l in requetes.techniciens(self.con, tous=True)])
 
     def test_duos(self):
         duos = requetes.duos(self.con)
@@ -117,7 +121,8 @@ class Catalogue(unittest.TestCase):
 
     def test_a_voir(self):
         resultat = requetes.a_voir(self.con, aujourdhui="2026-01-01")
-        # Ni le projet sans date, ni le film futur, ni le court à trois votes, ni la saga seule.
+        # Ni le projet sans date, ni le film futur, ni le court à trois votes, ni la saga seule,
+        # ni le making-of, ni le téléfilm.
         self.assertEqual([l["titre"] for l in resultat], ["Prisoners"])
         self.assertEqual(resultat[0]["score"], 5)
         self.assertEqual(resultat[0]["raisons"],
@@ -140,6 +145,13 @@ class Catalogue(unittest.TestCase):
         prisoners = requetes.a_voir(self.con, aujourdhui="2026-01-01")[0]
         self.assertEqual((prisoners["score"], prisoners["raisons"]), (2, ["Roger Deakins (image, 2 vus)"]))
         self.assertEqual(requetes.personne(self.con, "deakins")["vus"], 3)   # la fiche compte les films
+
+    def test_genres_et_catalogue_recree(self):
+        self.assertEqual(self.con.execute("SELECT genres FROM film WHERE tmdb_id = 9").fetchone()[0], "99")
+        # Une base au schéma ancien (sans genres) est remise à jour par la reconstruction.
+        self.con.executescript("DROP VIEW vu; DROP TABLE film; CREATE TABLE film (tmdb_id INTEGER PRIMARY KEY);")
+        construire(self.con, Config(), self.tmdb, TRAKT[:1], journal=lambda _: None)
+        self.assertIn("genres", [c[1] for c in self.con.execute("PRAGMA table_info(film)")])
 
     def test_saga(self):
         liens = self.con.execute("SELECT film_a, film_b, type FROM lien_film").fetchall()

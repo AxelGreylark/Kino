@@ -10,6 +10,7 @@ def _annee(date):
 def _film(con, f, complet):
     """Ajoute un film, ou complète une ligne connue seulement par une filmographie."""
     saga = f.get("belongs_to_collection") or {}
+    genres = [g["id"] for g in f.get("genres") or []] or f.get("genre_ids") or []
     valeurs = {
         "tmdb_id": f["id"],
         "imdb_id": f.get("imdb_id"),
@@ -25,27 +26,29 @@ def _film(con, f, complet):
         "votes": f.get("vote_count"),
         "saga_id": saga.get("id"),
         "saga": saga.get("name"),
+        "genres": ",".join(map(str, genres)) or None,
         "complet": int(complet),
     }
     if complet:
         con.execute(
             """INSERT INTO film (tmdb_id, imdb_id, titre, titre_original, date_sortie, annee, duree,
-                   pays, langue, synopsis, affiche, votes, saga_id, saga, complet)
+                   pays, langue, synopsis, affiche, votes, saga_id, saga, genres, complet)
                VALUES (:tmdb_id, :imdb_id, :titre, :titre_original, :date_sortie, :annee, :duree,
-                   :pays, :langue, :synopsis, :affiche, :votes, :saga_id, :saga, :complet)
+                   :pays, :langue, :synopsis, :affiche, :votes, :saga_id, :saga, :genres, :complet)
                ON CONFLICT(tmdb_id) DO UPDATE SET imdb_id=excluded.imdb_id, titre=excluded.titre,
                    titre_original=excluded.titre_original, date_sortie=excluded.date_sortie,
                    annee=excluded.annee, duree=excluded.duree, pays=excluded.pays,
                    langue=excluded.langue, synopsis=excluded.synopsis, affiche=excluded.affiche,
-                   votes=excluded.votes, saga_id=excluded.saga_id, saga=excluded.saga, complet=1""",
+                   votes=excluded.votes, saga_id=excluded.saga_id, saga=excluded.saga,
+                   genres=excluded.genres, complet=1""",
             valeurs,
         )
     else:
         con.execute(
             """INSERT OR IGNORE INTO film (tmdb_id, titre, titre_original, date_sortie, annee,
-                   langue, synopsis, affiche, votes, complet)
+                   langue, synopsis, affiche, votes, genres, complet)
                VALUES (:tmdb_id, :titre, :titre_original, :date_sortie, :annee,
-                   :langue, :synopsis, :affiche, :votes, 0)""",
+                   :langue, :synopsis, :affiche, :votes, :genres, 0)""",
             valeurs,
         )
 
