@@ -1,10 +1,12 @@
 """Le catalogue se construit sans réseau, à partir de réponses TMDB factices."""
 
+import json
+import random
 import tempfile
 import unittest
 from pathlib import Path
 
-from kino import requetes
+from kino import distant, requetes, site
 from kino.base import ouvrir
 from kino.catalogue import construire
 from kino.config import Config
@@ -31,6 +33,9 @@ FILMS = {
         "credits": {"cast": [], "crew": equipe(DEAKINS, VILLENEUVE, WALKER)}},
     3: {"id": 3, "title": "Skyfall", "release_date": "2012-10-24",
         "credits": {"cast": [], "crew": equipe(DEAKINS, GRIP)}},
+    # Pas vu : sa fiche n'est lue que pour sa durée (premiers films).
+    4: {"id": 4, "title": "Prisoners", "release_date": "2013-09-18", "runtime": 153,
+        "credits": {"cast": [], "crew": []}},
 }
 
 
@@ -228,6 +233,131 @@ class Plex(unittest.TestCase):
         self.assertEqual(films[0], {"tmdb": 273481, "imdb": "tt3397884", "titre": "Sicario",
                                     "vu": True, "date": "2023-11-14T22:13:20Z"})
         self.assertEqual((films[1]["tmdb"], films[1]["vu"]), (None, False))
+
+
+class Site(unittest.TestCase):
+    def setUp(self):
+        self.con, *_ = catalogue(TRAKT)
+        self.addCleanup(self.con.close)
+        dossier = tempfile.TemporaryDirectory()
+        self.addCleanup(dossier.cleanup)
+        self.dossier = Path(dossier.name) / "site"
+        self.pages = site.generer(self.con, self.dossier, jour="2026-01-01")
+
+    def lire(self, chemin):
+        return (self.dossier / chemin).read_text(encoding="utf-8")
+
+    def test_pages(self):
+        for chemin in ("index.html", "a-voir.html", "kino.css", "kino.js", "film/1.html", "personne/10.html"):
+            self.assertTrue((self.dossier / chemin).is_file(), chemin)
+        # Un film connu seulement par une filmographie a aussi sa page.
+        self.assertTrue((self.dossier / "film/4.html").is_file())
+        # Le machiniste n'a qu'un poste secondaire, mais revient dans deux films : il a sa page.
+        self.assertTrue((self.dossier / "personne/13.html").is_file())
+
+    def test_fiche_film(self):
+        sicario = self.lire("film/1.html")
+        self.assertIn('<a href="/personne/10.html">Roger Deakins</a> <span class=compteur>3 de tes films</span>', sicario)
+        self.assertIn("<details><summary>Image (1)</summary>", sicario)        # le reste, replié
+        self.assertIn("Vu le 1 janvier 2020, 5 mai 2023", sicario)
+        prisoners = self.lire("film/4.html")
+        self.assertIn("Générique partiel", prisoners)
+        self.assertIn("Relié à tes films par", prisoners)
+
+    def test_fiche_personne(self):
+        deakins = self.lire("personne/10.html")
+        self.assertIn("Vus 3 sur 4", deakins)                 # le film futur et le projet sans date exclus
+        self.assertLess(deakins.index("Tes films"), deakins.index("À découvrir"))
+        self.assertIn("Prisoners", deakins.split("À découvrir")[1])
+        self.assertIn("Collaborateurs réguliers", deakins)
+
+    def test_fil_stable_sur_la_journee(self):
+        d = site.Donnees(self.con, "2026-01-01")
+        self.assertEqual(site.fil(d, "2026-01-01"), site.fil(d, "2026-01-01"))
+        rubriques = {titre: cartes for titre, _, cartes in site.fil(d, "2026-01-01")}
+        self.assertIn("Vu le 5 mai 2023", rubriques["Tes derniers films"][0])
+        # Villeneuve : deux de mes films réalisés, Prisoners à découvrir.
+        self.assertEqual(len(rubriques["Réalisateurs à suivre"]), 1)
+        self.assertIn("Vus 2 sur 4", rubriques["Réalisateurs à suivre"][0])
+        self.assertIn('À découvrir : <a href="/film/4.html">Prisoners</a>', rubriques["Réalisateurs à suivre"][0])
+        # Deakins, à l'image, chez les artisans ; Villeneuve n'y est pas une seconde fois.
+        self.assertIn("Roger Deakins", "".join(rubriques["Artisans à suivre"]))
+        self.assertNotIn("Denis Villeneuve</a></h2>", "".join(rubriques["Artisans à suivre"]))
+        self.assertNotIn("Déjà sur ton Plex", rubriques)        # rien sur Plex : rubrique masquée
+        self.assertNotIn("À revoir", rubriques)
+
+    def test_premiers_films(self):
+        d = site.Donnees(self.con, "2026-01-01")
+        # Villeneuve : son court (durée inconnue, 3 votes), le making-of et le téléfilm ne
+        # comptent pas ; son premier long, Prisoners (153 min), n'est pas vu.
+        self.assertEqual(d.films[4]["duree"], 153)
+        self.assertEqual([(p, i) for p, i, _ in site.premiers_films(d)], [(11, 4)])
+        carte = site._carte_premier_film(d, *site.premiers_films(d)[0])
+        self.assertIn('Le premier film de <a href="/personne/11.html">Denis Villeneuve</a>, avant', carte)
+        # Premier film déjà vu : rien à proposer.
+        self.con.execute("UPDATE film SET date_sortie = '2010-01-01' WHERE tmdb_id = 1")
+        self.assertEqual(site.premiers_films(site.Donnees(self.con, "2026-01-01")), [])
+
+    def test_cinema_du_jour(self):
+        d = site.Donnees(self.con, "2026-01-01")
+        self.assertEqual(site.cinema_du_jour(d, random.Random(1)), (None, []))   # langues inconnues
+        self.con.execute("UPDATE film SET langue = 'ja' WHERE tmdb_id = 4")
+        self.con.execute("UPDATE film SET langue = 'en' WHERE tmdb_id = 2")
+        ancien, site.MIN_PAR_PAYS = site.MIN_PAR_PAYS, 1
+        self.addCleanup(setattr, site, "MIN_PAR_PAYS", ancien)
+        d = site.Donnees(self.con, "2026-01-01")
+        self.assertEqual(site.cinema_du_jour(d, random.Random(1)), ("japonais", [4]))
+
+    def test_phrases(self):
+        d = site.Donnees(self.con, "2026-01-01")
+        recommandation = next(c for _, _, cartes in site.fil(d, "2026-01-01") for c in cartes
+                              if "Recommandé car" in c)
+        # Prisoners : Deakins avec un exemple tiré de mes films, Villeneuve en bref.
+        self.assertIn('Recommandé car <a href="/personne/10.html">Roger Deakins</a> en signe l\'image, comme', recommandation)
+        self.assertIn("et 2 autres de tes films ; <a href=\"/personne/11.html\">Denis Villeneuve</a> le réalise.",
+                      recommandation)
+        # Un exemple n'est donné que pour le même poste : Emily Blunt ne réalise rien dans mes films.
+        blunt = site.phrase_liens(d, [(20, "Director")])
+        self.assertNotIn("comme", blunt)
+        self.assertIn('le réalise ; tu as déjà vu <a href="/film/1.html">Sicario</a> (interprétation).', blunt)
+        # Scénario, écriture et histoire valent le même métier.
+        self.assertEqual(site._films_cles_vus(d, 11, poste="Writer"), [])
+        self.assertEqual(len(site._films_cles_vus(d, 11, poste="Director")), 2)
+        # Sur un film vu, l'exemple n'est jamais le film lui-même.
+        sicario = site._carte_film_vu(d, 1, "Vu")
+        self.assertNotIn('comme <a href="/film/1.html">', sicario)
+
+    def test_recherche(self):
+        index = json.loads(self.lire("recherche.json"))
+        adresses = [e[1] for e in index]
+        self.assertLess(adresses.index("/film/1.html"), adresses.index("/film/4.html"))   # vus d'abord
+        self.assertIn(["/film/1.html", "2015 · vu"], [e[1:3] for e in index])
+        self.assertIn(["Roger Deakins", "/personne/10.html"], [e[:2] for e in index])
+        self.assertIn("blade runner", next(e[3] for e in index if e[1] == "/film/2.html"))
+
+    def test_regeneration_remplace_tout(self):
+        (self.dossier / "film" / "orphelin.html").write_text("x", encoding="utf-8")
+        site.generer(self.con, self.dossier, jour="2026-01-01")
+        self.assertFalse((self.dossier / "film" / "orphelin.html").exists())
+
+
+class Distant(unittest.TestCase):
+    def test_sans_mediabox_rien_ne_part(self):
+        appels = []
+        distant.rapatrier(Config(), ["vus.tsv"], appels.append)
+        distant.publier(Config(), "site", appels.append)
+        self.assertEqual(appels, [])
+
+    def test_commandes(self):
+        appels = []
+        config = Config(distant="root@mediabox:/opt/kino")
+        distant.rapatrier(config, ["vus.tsv", "notes.tsv"], appels.append)
+        distant.renvoyer(config, "vus.tsv", appels.append)
+        distant.publier(config, "site", appels.append)
+        self.assertEqual(appels[0][-2:], ["root@mediabox:/opt/kino/vus.tsv", "vus.tsv"])
+        self.assertEqual(appels[2][-2:], ["vus.tsv", "root@mediabox:/opt/kino/vus.tsv"])
+        self.assertEqual(appels[3][-2:], ["site/", "root@mediabox:/opt/kino/site/"])
+        self.assertIn("--delete", appels[3])
 
 
 class Liste(unittest.TestCase):

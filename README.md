@@ -67,6 +67,25 @@ python3 -m kino a-voir                     # films non vus les plus reliés, ave
 python3 -m kino personne "Deakins"         # filmographie, films vus cochés, « vus 7 sur 23 »
 ```
 
+## Le site
+
+Brouillon de l'interface, avant l'app SwiftUI : un site statique régénéré à chaque
+`sync` (ou par `python3 -m kino site`) dans `site/`.
+
+- **Fil** : une vingtaine de cartes, les mêmes toute la journée. Les films vus
+  récents d'abord, puis un mélange de films vus sans date, de personnes qui
+  reviennent et de films à voir.
+- **Fiche film** : les postes clés avec « N de tes films » à côté de chaque nom
+  qui revient, le reste du générique replié par département, la saga.
+- **Fiche personne** : ses films vus, ce qui manque trié par score, ses
+  collaborateurs réguliers, la biographie (en anglais si TMDB n'a rien en français).
+- **À voir**, une recherche sur tout le catalogue, et le fil d'Ariane du parcours.
+
+Avec `KINO_DISTANT=root@mediabox:/opt/kino`, la mediabox garde `vus.tsv` et
+`notes.tsv` (ils y font foi : `sync` et `ajouter` les rapatrient puis les y
+renvoient) et sert le site, publié par rsync, sur le réseau Tailscale seulement :
+`tailscale serve --bg --http=8099 /opt/kino/site`, soit http://mediabox:8099.
+
 ## Comment ça marche
 
 1. **Films vus.** Trakt fait foi (chaque lecture, avec sa date, et les notes).

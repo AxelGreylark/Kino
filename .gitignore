@@ -1,6 +1,8 @@
 .env
 vus.tsv
 notes.tsv
+site/
+site.nouveau/
 *.sqlite
 *.sqlite-*
 __pycache__/

@@ -18,6 +18,9 @@ class Config:
     langue: str = "fr-FR"
     base: str = "kino.sqlite"
     vus: str = "vus.tsv"
+    notes: str = "notes.tsv"
+    site: str = "site"
+    distant: str = ""
 
 
 def lire_env(chemin):
@@ -49,4 +52,7 @@ def charger(env=None, fichier=".env"):
         langue=v.get("KINO_LANGUE", "") or "fr-FR",
         base=v.get("KINO_BASE", "") or "kino.sqlite",
         vus=v.get("KINO_VUS", "") or "vus.tsv",
+        notes=v.get("KINO_NOTES", "") or "notes.tsv",
+        site=v.get("KINO_SITE", "") or "site",
+        distant=v.get("KINO_DISTANT", "").rstrip("/"),
     )

@@ -1,6 +1,11 @@
 """Reconstruit le catalogue : films vus → génériques → filmographies → sagas."""
 
+from datetime import date
+
 from .base import POSTES_CLES, ROLES_CLES, vider_catalogue
+from .requetes import GENRES_ECARTES
+
+LONG_METRAGE = 60   # minutes
 
 
 def _annee(date):
@@ -169,6 +174,36 @@ def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, journ
         p = tmdb.personne(personne_id)
         if p:
             _filmographie(con, p)
+
+    # Premiers films : seule la durée distingue un long-métrage d'un court, et les
+    # filmographies ne la donnent pas. Pour chaque réalisateur suivi, on lit ses films dans
+    # l'ordre jusqu'au premier long qui ne soit ni documentaire ni téléfilm.
+    realisateurs = [l["personne_id"] for l in con.execute(
+        """SELECT DISTINCT c.personne_id FROM credit c JOIN vu USING (film_id)
+           JOIN personne p ON p.tmdb_id = c.personne_id WHERE c.poste = 'Director' AND p.filmographie = 1""")]
+    for personne_id in realisateurs:
+        for f in con.execute(
+                """SELECT f.tmdb_id, f.duree, f.genres FROM credit c JOIN film f ON f.tmdb_id = c.film_id
+                   WHERE c.personne_id = ? AND c.poste = 'Director' AND f.date_sortie <= ?
+                   ORDER BY f.date_sortie""", (personne_id, date.today().isoformat())).fetchall():
+            if set((f["genres"] or "").split(",")) & {str(g) for g in GENRES_ECARTES}:
+                continue
+            duree = f["duree"]
+            if duree is None:
+                duree = (tmdb.film(f["tmdb_id"]) or {}).get("runtime")
+                con.execute("UPDATE film SET duree = ? WHERE tmdb_id = ?", (duree, f["tmdb_id"]))
+            if duree and duree >= LONG_METRAGE:
+                break
+    journal(f"Premiers films cherchés pour {len(realisateurs)} réalisateurs")
+
+    # Biographies : TMDB n'en a souvent qu'en anglais.
+    sans_bio = [l["tmdb_id"] for l in con.execute(
+        "SELECT tmdb_id FROM personne WHERE filmographie = 1 AND COALESCE(biographie, '') = ''")]
+    tmdb.precharger([(f"/person/{i}", {"language": "en-US"}) for i in sans_bio])
+    for i in sans_bio:
+        bio = (tmdb.obtenir(f"/person/{i}", language="en-US") or {}).get("biography")
+        if bio:
+            con.execute("UPDATE personne SET biographie = ? WHERE tmdb_id = ?", (bio, i))
 
     # Sagas des films vus.
     sagas = [l["saga_id"] for l in con.execute(

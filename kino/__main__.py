@@ -4,7 +4,7 @@ import argparse
 from datetime import date
 from pathlib import Path
 
-from . import requetes
+from . import distant, requetes, site
 from .base import ouvrir
 from .catalogue import construire
 from .config import charger
@@ -16,6 +16,8 @@ from .tmdb import TMDB, choisir
 def cmd_sync(con, config, args):
     avec_trakt = bool(config.trakt_client_id) and not args.sans_trakt
     avec_plex = bool(config.plex_url) and not args.sans_plex
+    distant.rapatrier(config, [config.vus, config.notes])
+    vus_avant = Path(config.vus).read_bytes() if Path(config.vus).is_file() else b""
     if not (avec_trakt or avec_plex or Path(config.vus).is_file()):
         raise SystemExit("Aucune source : renseigner Trakt (TRAKT_CLIENT_ID, TRAKT_UTILISATEUR)"
                          f" ou Plex (PLEX_URL, PLEX_JETON) dans .env, ou remplir {config.vus}")
@@ -37,6 +39,8 @@ def cmd_sync(con, config, args):
         sans = [v["titre"] for v in compte if not v["tmdb"]]
         if sans:
             print("  sans identifiant TMDB, laissés de côté : " + ", ".join(sans))
+    if Path(config.vus).is_file() and Path(config.vus).read_bytes() != vus_avant:
+        distant.renvoyer(config, config.vus)
     liste = list(liste_visionnages(config.vus))
     visionnages = list(trakt_visionnages(config)) if avec_trakt else []
     if avec_trakt:
@@ -56,9 +60,17 @@ def cmd_sync(con, config, args):
     if ignores:
         print(f"{len(ignores)} titres sans identifiant TMDB, laissés de côté : " + ", ".join(ignores[:20]))
     cmd_stats(con, config, args)
+    cmd_site(con, config, args)
+
+
+def cmd_site(con, config, args):
+    pages = site.generer(con, config.site)
+    distant.publier(config, config.site)
+    print(f"Site : {pages} pages dans {config.site}/" + (f", publiées sur {config.distant}" if config.distant else ""))
 
 
 def cmd_ajouter(con, config, args):
+    distant.rapatrier(config, [config.vus])
     tmdb = TMDB(con, config)
     if args.titre.isdigit():
         film = tmdb.film(int(args.titre))
@@ -84,6 +96,7 @@ def cmd_ajouter(con, config, args):
     quand = "" if args.sans_date else (args.date or date.today()).isoformat()
     libelle = f"{film.get('title')} ({(film.get('release_date') or '????')[:4]})"
     if noter_visionnages(config.vus, [(film["id"], quand, film.get("title"))]):
+        distant.renvoyer(config, config.vus)
         print(f"Ajouté à {config.vus} : {libelle}, " + (f"vu le {quand}" if quand else "sans date")
               + ". Le catalogue suivra au prochain sync.")
     else:
@@ -143,6 +156,7 @@ def main(argv=None):
     s.set_defaults(action=cmd_ajouter)
 
     sous.add_parser("stats", help="taille du catalogue").set_defaults(action=cmd_stats)
+    sous.add_parser("site", help="régénérer le site (et le publier si KINO_DISTANT)").set_defaults(action=cmd_site)
 
     s = sous.add_parser("techniciens", help="qui revient le plus derrière la caméra")
     s.add_argument("-n", type=int, default=30)

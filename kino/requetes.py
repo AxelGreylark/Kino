@@ -29,6 +29,8 @@ LIENS_MAX = 3
 # Une même personne ne porte pas plus de PAR_PERSONNE films de la liste a-voir :
 # le reste de sa filmographie est dans sa fiche (commande personne).
 PAR_PERSONNE = 3
+# En dessous, un film est trop confidentiel pour être proposé (courts, projets d'école…).
+VOTES_MIN = 20
 
 
 # Ce qu'un lien vaut selon le poste tenu sur le film proposé : l'image d'abord,
@@ -163,8 +165,9 @@ def duos(con, limite=30, minimum=2, avec_distribution=False):
     return resultat
 
 
-def a_voir(con, limite=30, votes_min=20, aujourdhui=None):
-    """Films non vus les plus reliés à mes films vus, chacun avec ses raisons."""
+def liens_a_voir(con, votes_min=20, aujourdhui=None):
+    """Films non vus reliés à mes films vus : (films, liens, noms).
+    films : {id: ligne} ; liens : {id: [(n, poste, personne)]} ; noms : {personne: nom}."""
     aujourdhui = aujourdhui or date.today().isoformat()
     ecartes = " AND ".join(
         f"',' || COALESCE(f.genres, '') || ',' NOT LIKE '%,{g},%'" for g in GENRES_ECARTES)
@@ -188,6 +191,16 @@ def a_voir(con, limite=30, votes_min=20, aujourdhui=None):
         films[l["tmdb_id"]] = l
         liens[l["tmdb_id"]].append((l["n"], poids_poste(l["postes"].split(",")), l["personne_id"]))
         noms[l["personne_id"]] = l["nom"]
+    return films, liens, noms
+
+
+def raisons(liens, noms):
+    return [f"{noms[p]} ({poste_fr(poste)}, {n} vus)" for _, n, poste, p in _principaux(liens)]
+
+
+def a_voir(con, limite=30, votes_min=VOTES_MIN, aujourdhui=None):
+    """Films non vus les plus reliés à mes films vus, chacun avec ses raisons."""
+    films, liens, noms = liens_a_voir(con, votes_min, aujourdhui)
     classes, portes = [], defaultdict(int)
     for l in sorted(films.values(), key=lambda l: (
             -score(liens[l["tmdb_id"]]), -len(liens[l["tmdb_id"]]), l["titre"])):
@@ -204,8 +217,8 @@ def a_voir(con, limite=30, votes_min=20, aujourdhui=None):
         resultat.append({
             "id": l["tmdb_id"], "titre": l["titre"], "annee": l["annee"],
             "dans_plex": bool(l["dans_plex"]), "score": round(score(liens[l["tmdb_id"]]), 1),
-            "raisons": [f"{noms[p]} ({poste_fr(poste)}, {n} vus)"
-                        for _, n, poste, p in _principaux(liens[l["tmdb_id"]])],
+            "raisons": raisons(liens[l["tmdb_id"]], noms),
+            "liens": [(p, noms[p], poste, n) for _, n, poste, p in _principaux(liens[l["tmdb_id"]])],
         })
     return resultat
 
