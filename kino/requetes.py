@@ -51,7 +51,7 @@ def stats(con):
 
 
 def techniciens(con, limite=30, departement=None, poste=None):
-    """Qui revient le plus derrière la caméra dans mes films vus."""
+    """Qui revient le plus derrière la caméra dans mes films vus (une saga compte pour un)."""
     filtres, params = ["c.departement != 'Acting'"], []
     if departement:
         filtres.append("c.departement = ?")
@@ -60,7 +60,7 @@ def techniciens(con, limite=30, departement=None, poste=None):
         filtres.append("c.poste = ?")
         params.append(poste)
     lignes = con.execute(
-        f"""SELECT p.tmdb_id, p.nom, COUNT(DISTINCT c.film_id) AS films,
+        f"""SELECT p.tmdb_id, p.nom, COUNT(DISTINCT vu.oeuvre) AS films,
                    GROUP_CONCAT(DISTINCT c.poste) AS postes
             FROM credit c JOIN vu ON vu.film_id = c.film_id JOIN personne p ON p.tmdb_id = c.personne_id
             WHERE {' AND '.join(filtres)}
@@ -78,7 +78,7 @@ def duos(con, limite=30, minimum=2, avec_distribution=False):
     """Les couples qui reviennent, à des postes clés, dans mes films vus."""
     acteurs = "" if avec_distribution else "AND NOT (a.departement = 'Acting' AND b.departement = 'Acting')"
     lignes = con.execute(
-        f"""SELECT a.personne_id AS ida, b.personne_id AS idb, COUNT(DISTINCT a.film_id) AS films,
+        f"""SELECT a.personne_id AS ida, b.personne_id AS idb, COUNT(DISTINCT vu.oeuvre) AS films,
                    GROUP_CONCAT(DISTINCT a.poste) AS pa, GROUP_CONCAT(DISTINCT b.poste) AS pb
             FROM credit a
             JOIN credit b ON b.film_id = a.film_id AND b.personne_id > a.personne_id
@@ -115,7 +115,7 @@ def a_voir(con, limite=30, votes_min=20, aujourdhui=None):
     aujourdhui = aujourdhui or date.today().isoformat()
     lignes = con.execute(
         """WITH poids AS (
-               SELECT personne_id, COUNT(DISTINCT film_id) AS n
+               SELECT personne_id, COUNT(DISTINCT oeuvre) AS n
                FROM credit JOIN vu USING (film_id) WHERE cle = 1
                GROUP BY personne_id HAVING n >= 2),
            liens AS (
@@ -134,7 +134,7 @@ def a_voir(con, limite=30, votes_min=20, aujourdhui=None):
     for l in lignes:
         raisons = con.execute(
             """SELECT p.nom, GROUP_CONCAT(DISTINCT c.poste) AS postes,
-                      (SELECT COUNT(DISTINCT c2.film_id) FROM credit c2 JOIN vu USING (film_id)
+                      (SELECT COUNT(DISTINCT vu.oeuvre) FROM credit c2 JOIN vu USING (film_id)
                        WHERE c2.personne_id = p.tmdb_id AND c2.cle = 1) AS n
                FROM credit c JOIN personne p ON p.tmdb_id = c.personne_id
                WHERE c.film_id = ? AND c.cle = 1

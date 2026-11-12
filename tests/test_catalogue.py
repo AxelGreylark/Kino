@@ -130,6 +130,17 @@ class Catalogue(unittest.TestCase):
                          ["Skyfall", "Sicario", "Blade Runner 2049"])
         self.assertIsNone(requetes.personne(self.con, "Blunt")["total"])
 
+    def test_une_saga_compte_pour_un(self):
+        # Sicario rangé dans la saga de Blade Runner 2049 : les deux ne font plus qu'une oeuvre.
+        self.con.execute("UPDATE film SET saga_id = 90 WHERE tmdb_id = 1")
+        deakins = next(l for l in requetes.techniciens(self.con) if l["nom"] == "Roger Deakins")
+        self.assertEqual(deakins["films"], 2)
+        # Deakins et Villeneuve ne se croisent plus que dans une oeuvre vue : plus un duo.
+        self.assertFalse([d for d in requetes.duos(self.con) if "Denis Villeneuve" in (d["a"], d["b"])])
+        prisoners = requetes.a_voir(self.con, aujourdhui="2026-01-01")[0]
+        self.assertEqual((prisoners["score"], prisoners["raisons"]), (2, ["Roger Deakins (image, 2 vus)"]))
+        self.assertEqual(requetes.personne(self.con, "deakins")["vus"], 3)   # la fiche compte les films
+
     def test_saga(self):
         liens = self.con.execute("SELECT film_a, film_b, type FROM lien_film").fetchall()
         self.assertEqual([tuple(l) for l in liens], [(2, 8, "saga")])

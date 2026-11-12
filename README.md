@@ -71,6 +71,10 @@ Seule la table `cache` persiste (réponses de TMDB, gardées 30 jours), ce qui r
 les reconstructions rapides. Rien de personnel ne doit donc être écrit dans cette
 base : les notes vivront dans une base à part.
 
+Dans `techniciens`, `duos` et `a-voir`, une saga vue compte pour **une seule
+œuvre** : sans cela, neuf Star Wars faits par la même équipe écrasent tous les
+autres liens. La fiche `personne` continue de compter les films.
+
 ## La base
 
 | Table | Contenu |
@@ -81,7 +85,7 @@ base : les notes vivront dans une base à part.
 | `visionnage` | film, date, source (`trakt`, `plex` ou `liste`) ; date vide : vu, sans savoir quand |
 | `note` | note Trakt sur 10 |
 | `lien_film` | lien entre deux films (pour l'instant : `saga`) |
-| `vu` (vue) | films vus, nombre de fois, dernière date |
+| `vu` (vue) | films vus, nombre de fois, dernière date, œuvre (la saga, s'il y en a une) |
 
 Les postes et départements gardent leurs noms TMDB (en anglais) dans la base ;
 la traduction se fait à l'affichage.

@@ -83,8 +83,13 @@ CREATE TABLE IF NOT EXISTS lien_film (
     source TEXT NOT NULL,
     PRIMARY KEY (film_a, film_b, type)
 );
-CREATE VIEW IF NOT EXISTS vu AS
-    SELECT film_id, COUNT(*) AS fois, MAX(date) AS dernier FROM visionnage GROUP BY film_id;
+-- oeuvre : une saga compte pour une seule oeuvre (identifiant négatif, pour ne pas croiser
+-- ceux des films), afin que neuf volets d'une même équipe ne fassent pas neuf liens.
+DROP VIEW IF EXISTS vu;
+CREATE VIEW vu AS
+    SELECT v.film_id, COUNT(*) AS fois, MAX(v.date) AS dernier,
+           COALESCE(-f.saga_id, v.film_id) AS oeuvre
+    FROM visionnage v LEFT JOIN film f ON f.tmdb_id = v.film_id GROUP BY v.film_id;
 """
 
 TABLES_CATALOGUE = ("lien_film", "note", "visionnage", "credit", "personne", "film")
