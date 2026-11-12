@@ -1,0 +1,11 @@
+[Unit]
+Description=Kino : site et films marqués vus
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/kino
+ExecStart=/usr/bin/python3 -m kino.serveur --site /opt/kino/site --vus /opt/kino/vus.tsv --port 8098
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -58,3 +58,24 @@
     if (!ev.target.closest(".recherche")) liste.innerHTML = "";
   });
 })();
+
+// Marquer un film vu depuis sa fiche : la mediabox l'ajoute à vus.tsv, le site suit au prochain sync.
+document.querySelectorAll(".marquer button").forEach((bouton) => bouton.addEventListener("click", async () => {
+  const bloc = bouton.closest(".marquer");
+  const boutons = bloc.querySelectorAll("button");
+  boutons.forEach((b) => (b.disabled = true));
+  try {
+    const reponse = await fetch("/vu", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        film: Number(bloc.dataset.film), titre: bloc.dataset.titre,
+        date: bouton.dataset.date === "aujourdhui" ? new Date().toLocaleDateString("sv") : "",
+      }),
+    });
+    if (!reponse.ok) throw new Error(reponse.status);
+    bloc.innerHTML = '<p class="vu-le">✓ Noté. Le site le montrera vu après le prochain sync.</p>';
+  } catch (e) {
+    boutons.forEach((b) => (b.disabled = false));
+    bloc.querySelector(".erreur").hidden = false;
+  }
+}));

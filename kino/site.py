@@ -476,6 +476,10 @@ def page_film(d, i):
     if i in d.vus:
         dates = [_date_fr(x) for x in d.visionnages[i] if x]
         vu = f"<p class=vu-le>✓ Vu{' le ' + ', '.join(dates) if dates else ', date inconnue'}</p>"
+    else:
+        vu = (f'<div class=marquer data-film="{i}" data-titre="{escape(f["titre"])}">'
+              '<button data-date=aujourdhui>Vu aujourd\'hui</button> <button>Vu, date inconnue</button>'
+              '<span class=erreur hidden>Pas enregistré : le serveur ne répond pas.</span></div>')
     plex = "<p class=plex>Dans ton Plex</p>" if f.get("dans_plex") else ""
     saga = ""
     if d.sagas.get(i):

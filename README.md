@@ -80,11 +80,21 @@ Brouillon de l'interface, avant l'app SwiftUI : un site statique régénéré à
 - **Fiche personne** : ses films vus, ce qui manque trié par score, ses
   collaborateurs réguliers, la biographie (en anglais si TMDB n'a rien en français).
 - **À voir**, une recherche sur tout le catalogue, et le fil d'Ariane du parcours.
+- **Marquer vu** depuis la fiche d'un film pas encore vu (aujourd'hui, ou date
+  inconnue) : la ligne s'ajoute à `vus.tsv` sur la mediabox, et le site la
+  montre au prochain `sync`.
 
 Avec `KINO_DISTANT=root@mediabox:/opt/kino`, la mediabox garde `vus.tsv` et
 `notes.tsv` (ils y font foi : `sync` et `ajouter` les rapatrient puis les y
-renvoient) et sert le site, publié par rsync, sur le réseau Tailscale seulement :
-`tailscale serve --bg --http=8099 /opt/kino/site`, soit http://mediabox:8099.
+renvoient) et sert le site, publié par rsync avec le code de `kino`, sur le
+réseau Tailscale seulement. Le serveur (`kino/serveur.py`, bibliothèque standard)
+sert les pages et note les films marqués vus ; l'installer une fois :
+
+    scp mediabox/kino.service root@mediabox:/etc/systemd/system/
+    ssh root@mediabox 'systemctl daemon-reload && systemctl enable --now kino \
+      && tailscale serve --bg --http=8099 http://127.0.0.1:8098'
+
+soit http://mediabox:8099. Chaque publication le redémarre.
 
 ## Comment ça marche
 

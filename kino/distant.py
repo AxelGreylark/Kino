@@ -24,7 +24,14 @@ def renvoyer(config, chemin, lancer=_lancer):
 
 
 def publier(config, dossier, lancer=_lancer):
-    """Recopie le site sur la mediabox ; ne transfère que ce qui a changé."""
+    """Recopie le site sur la mediabox, puis le code du serveur qui le sert et note les
+    films marqués vus (kino.serveur) ; ne transfère que ce qui a changé."""
     if config.distant:
         lancer(["rsync", "-a", "--delete", "--checksum", "-e", "ssh -o BatchMode=yes",
                 f"{dossier}/", f"{config.distant}/site/"])
+        lancer(["rsync", "-a", "--delete", "--checksum", "--exclude", "__pycache__",
+                "-e", "ssh -o BatchMode=yes", f"{Path(__file__).parent}/", f"{config.distant}/kino/"])
+        hote = config.distant.split(":")[0]
+        # Redémarre le serveur s'il est installé (mediabox/kino.service) ; sinon, rien à faire.
+        lancer(["ssh", "-o", "BatchMode=yes", hote,
+                "! systemctl is-enabled -q kino 2>/dev/null || systemctl restart kino"])

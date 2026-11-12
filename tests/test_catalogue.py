@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kino import distant, requetes, site
+from kino import distant, requetes, serveur, site
 from kino.base import ouvrir
 from kino.catalogue import construire
 from kino.config import Config
@@ -402,6 +402,34 @@ class Distant(unittest.TestCase):
         self.assertEqual(appels[2][-2:], ["vus.tsv", "root@mediabox:/opt/kino/vus.tsv"])
         self.assertEqual(appels[3][-2:], ["site/", "root@mediabox:/opt/kino/site/"])
         self.assertIn("--delete", appels[3])
+        self.assertEqual(appels[4][-1], "root@mediabox:/opt/kino/kino/")
+        self.assertEqual(appels[5][-2], "root@mediabox")
+        self.assertIn("systemctl restart kino", appels[5][-1])
+
+
+class Serveur(unittest.TestCase):
+    def setUp(self):
+        self.vus = Path(tempfile.mkdtemp()) / "vus.tsv"
+
+    def test_noter(self):
+        self.assertEqual(serveur.noter(self.vus, {"film": 27205, "date": "2026-11-12", "titre": "Inception"}), 1)
+        self.assertEqual(serveur.noter(self.vus, {"film": 27205, "date": "2026-11-12", "titre": "Inception"}), 0)
+        self.assertEqual(serveur.noter(self.vus, {"film": 603, "titre": "Matrix\tpiégé\n"}), 1)
+        self.assertEqual([(v["tmdb"], v["date"], v["titre"]) for v in liste_visionnages(self.vus)],
+                         [(27205, "2026-11-12", "Inception"), (603, "", "Matrix piégé")])
+
+    def test_demandes_refusees(self):
+        for demande in ({"film": "27205"}, {"film": -1}, {"film": 1, "date": "hier"}, {}):
+            with self.assertRaises((ValueError, KeyError)):
+                serveur.noter(self.vus, demande)
+        self.assertFalse(self.vus.exists())
+
+    def test_boutons_seulement_sur_les_films_pas_vus(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        d = site.Donnees(con, "2026-01-01")
+        self.assertIn('class=marquer data-film="4"', site.page_film(d, 4))
+        self.assertNotIn("class=marquer", site.page_film(d, 1))
 
 
 class Liste(unittest.TestCase):
