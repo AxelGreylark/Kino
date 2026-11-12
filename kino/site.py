@@ -65,6 +65,10 @@ class Donnees:
             self.sagas[l["film_b"]].add(l["film_a"])
         films, self.liens, self.noms = requetes.liens_a_voir(con, votes_min=0, aujourdhui=aujourdhui)
         self.scores = {i: requetes.score(self.liens[i]) for i in films}
+        # Combien de mes œuvres chaque personne a faites à un poste clé (une saga compte pour un).
+        self.oeuvres_cles = {l["personne_id"]: l["n"] for l in con.execute(
+            """SELECT personne_id, COUNT(DISTINCT oeuvre) AS n FROM credit JOIN vu USING (film_id)
+               WHERE cle = 1 GROUP BY personne_id""")}
         self.a_voir = requetes.a_voir(con, limite=50, aujourdhui=aujourdhui)
         # Une page pour qui compte : un poste clé, une filmographie, ou plusieurs films.
         self.avec_page = {
@@ -335,6 +339,32 @@ def cinema_du_jour(d, hasard):
     return CINEMAS[langue], films
 
 
+def a_l_affiche(d):
+    """Films en salle reliés à mes films : [(film, liens)], les plus reliés d'abord. Un film
+    nouveau n'a pas d'historique : un seul de mes films en commun suffit à créer un lien."""
+    resultat = []
+    for i, f in d.films.items():
+        if not f.get("a_l_affiche") or i in d.vus:
+            continue
+        postes = defaultdict(list)
+        for c in d.credits_film[i]:
+            if c["cle"] and d.oeuvres_cles.get(c["personne_id"]):
+                postes[c["personne_id"]].append(c["poste"])
+        liens = [(d.oeuvres_cles[p], requetes.poids_poste(ps), p) for p, ps in postes.items()]
+        if requetes.score(liens) > 0:
+            resultat.append((i, liens))
+    return sorted(resultat, key=lambda e: -requetes.score(e[1]))
+
+
+def _carte_en_salle(d, i, liens):
+    f = d.films[i]
+    principaux = [(p, poste) for *_, poste, p in requetes._principaux(liens)]
+    sortie = f" · sorti le {_date_fr(f['date_sortie'])}" if f.get("date_sortie") else ""
+    return _carte(_url_film(i), _image(f.get("affiche"), "w342", "affiche", f["titre"]),
+                  f"En salle{sortie}", f["titre"], f.get("annee"),
+                  "Recommandé car " + phrase_liens(d, principaux))
+
+
 PAR_RUBRIQUE = 12
 REALISATION = {"Director"}
 ARTISANS = {"Director of Photography", "Editor", "Production Design", "Costume Design",
@@ -354,6 +384,9 @@ def fil(d, jour):
     Une rubrique vide n'est pas affichée."""
     hasard = random.Random(jour)
     rubriques = []
+
+    rubriques.append(("À l'affiche", "En salle en France, et relié à tes films.",
+                      [_carte_en_salle(d, i, liens) for i, liens in a_l_affiche(d)[:PAR_RUBRIQUE]]))
 
     plex = [l for l in d.a_voir if l["dans_plex"]]
     ailleurs = [l for l in d.a_voir if not l["dans_plex"]]

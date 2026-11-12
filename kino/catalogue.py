@@ -108,7 +108,7 @@ def _filmographie(con, p):
             _credit(con, c["id"], p["id"], c, distribution)
 
 
-def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, journal=print):
+def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_affiche=(), journal=print):
     """Vide puis remplit le catalogue. Renvoie les titres laissés de côté."""
     ignores = []
     vus = {}      # tmdb_id -> {(date, source)}
@@ -152,6 +152,16 @@ def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, journ
             "INSERT OR IGNORE INTO visionnage (film_id, date, source) VALUES (?, ?, ?)",
             [(tmdb_id, date, source) for date, source in dates],
         )
+    # Films en salle : générique complet, pour les relier à mes films.
+    en_salle = [i for i in a_l_affiche if i not in vus]
+    tmdb.precharger([tmdb.demande_film(i) for i in en_salle])
+    for tmdb_id in en_salle:
+        f = tmdb.film(tmdb_id)
+        if f:
+            _film(con, f, complet=True)
+            _generique(con, f)
+            con.execute("UPDATE film SET a_l_affiche = 1 WHERE tmdb_id = ?", (tmdb_id,))
+
     for n in notes:
         con.execute(
             "INSERT OR REPLACE INTO note (film_id, note, date) SELECT ?, ?, ? WHERE EXISTS"

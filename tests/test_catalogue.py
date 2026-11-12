@@ -33,6 +33,12 @@ FILMS = {
         "credits": {"cast": [], "crew": equipe(DEAKINS, VILLENEUVE, WALKER)}},
     3: {"id": 3, "title": "Skyfall", "release_date": "2012-10-24",
         "credits": {"cast": [], "crew": equipe(DEAKINS, GRIP)}},
+    # En salle : Villeneuve à la réalisation, un inconnu à l'image.
+    50: {"id": 50, "title": "Dune 3", "release_date": "2026-12-16",
+         "credits": {"cast": [], "crew": equipe(VILLENEUVE, (30, "Un Inconnu", "Camera", "Director of Photography"))}},
+    # En salle, mais sans aucun lien avec mes films.
+    51: {"id": 51, "title": "Sans lien", "release_date": "2026-11-01",
+         "credits": {"cast": [], "crew": equipe((31, "Personne", "Directing", "Director"))}},
     # Pas vu : sa fiche n'est lue que pour sa durée (premiers films).
     4: {"id": 4, "title": "Prisoners", "release_date": "2013-09-18", "runtime": 153,
         "credits": {"cast": [], "crew": []}},
@@ -339,6 +345,21 @@ class Site(unittest.TestCase):
         (self.dossier / "film" / "orphelin.html").write_text("x", encoding="utf-8")
         site.generer(self.con, self.dossier, jour="2026-01-01")
         self.assertFalse((self.dossier / "film" / "orphelin.html").exists())
+
+
+class EnSalle(unittest.TestCase):
+    def test_a_l_affiche(self):
+        # Sicario est vu : en salle ou non, il n'est pas proposé.
+        con, *_ = catalogue(TRAKT, a_l_affiche=[50, 51, 1])
+        self.addCleanup(con.close)
+        d = site.Donnees(con, "2026-12-20")
+        self.assertEqual([i for i, _ in site.a_l_affiche(d)], [50])
+        carte = site._carte_en_salle(d, *site.a_l_affiche(d)[0])
+        self.assertIn("En salle · sorti le 16 décembre 2026", carte)
+        self.assertIn('Recommandé car <a href="/personne/11.html">Denis Villeneuve</a> le réalise, comme', carte)
+        self.assertEqual(con.execute("SELECT a_l_affiche FROM film WHERE tmdb_id = 1").fetchone()[0], 0)
+        rubriques = {t: c for t, _, c in site.fil(d, "2026-12-20")}
+        self.assertEqual(len(rubriques["À l'affiche"]), 1)
 
 
 class Distant(unittest.TestCase):

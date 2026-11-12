@@ -95,6 +95,19 @@ class TMDB:
         chemin, params = self.demande_saga(saga_id)
         return self.obtenir(chemin, **params)
 
+    def a_l_affiche(self, region="FR", pages_max=5):
+        """Identifiants des films en salle dans ce pays. Jamais mis en cache : la liste change
+        chaque semaine."""
+        ids, page = [], 1
+        while page <= pages_max:
+            corps = self._telecharger("/movie/now_playing",
+                                      {"region": region, "language": self.config.langue, "page": page}) or {}
+            ids += [f["id"] for f in corps.get("results") or []]
+            if page >= (corps.get("total_pages") or 0):
+                break
+            page += 1
+        return list(dict.fromkeys(ids))
+
     def chercher(self, titre, annee=None):
         """Films dont le titre ressemble. Jamais mis en cache : un film tout juste
         ajouté à TMDB doit pouvoir être trouvé tout de suite."""

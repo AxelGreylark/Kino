@@ -54,7 +54,7 @@ def cmd_sync(con, config, args):
         con, config, tmdb,
         visionnages=visionnages,
         notes=list(trakt_notes(config)) if avec_trakt else [],
-        plex=plex, seuil=args.seuil,
+        plex=plex, seuil=args.seuil, a_l_affiche=tmdb.a_l_affiche(),
     )
     print(f"{tmdb.appels} appels à TMDB (le reste vient du cache)")
     if ignores:
