@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import unquote_plus as unquote
 
-from kino import distant, momo, requetes, serveur, site
+from kino import distant, momo, requetes, serveur, site, wikidata
 from kino.base import ouvrir
 from kino.catalogue import choisir_bande_annonce, construire
 from kino.config import Config
@@ -52,7 +52,8 @@ def filmographie(personne, *films):
     ident, nom, departement, poste = personne
     return {"id": ident, "name": nom, "known_for_department": departement, "biography": "",
             "movie_credits": {"cast": [], "crew": [
-                {"id": i, "title": t, "release_date": d, "vote_count": v, "genre_ids": g[0] if g else [],
+                {"id": i, "title": t, "release_date": d, "vote_count": v, "vote_average": 7.8,
+                 "genre_ids": g[0] if g else [],
                  "department": departement, "job": poste} for i, t, d, v, *g in films]}}
 
 
@@ -76,6 +77,16 @@ VIDEOS = {1: {"results": [
     {"site": "YouTube", "key": "vo", "type": "Trailer", "iso_639_1": "en", "official": True},
     {"site": "YouTube", "key": "vf", "type": "Trailer", "iso_639_1": "fr", "official": True},
     {"site": "Vimeo", "key": "ailleurs", "type": "Trailer", "iso_639_1": "fr", "official": True}]}}
+
+
+def faux_sparql(requete):
+    """Wikidata hors ligne : Skyfall (pas vu) est un échec en salle adoré, pour l'essai."""
+    return {"results": {"bindings": [{
+        "tmdb": {"value": "3"}, "box_office": {"value": "50000000"}, "budget": {"value": "100000000"},
+        "notes": {"value": "Q105584=92%|Q105584=8.1/10|Q150248=81/100"}}] if '"3"' in requete else []}}
+
+
+wikidata.interroger = faux_sparql  # aucun test ne sort sur le réseau
 
 
 class FauxTMDB:
@@ -467,6 +478,31 @@ class BandeAnnonce(unittest.TestCase):
         self.assertEqual(choisir_bande_annonce(videos, "ja"), "ja")
         self.assertEqual(choisir_bande_annonce(VIDEOS[1]["results"], "ja"), "vo")
         self.assertNotIn("Bande-annonce", site.page_film(d, 2))
+
+
+class Cultes(unittest.TestCase):
+    def test_notes(self):
+        self.assertEqual(wikidata.lire_notes("Q105584=8.1/10|Q150248=71/100|Q105584=87%"), (87, 71))
+        self.assertEqual(wikidata.lire_notes(""), (None, None))
+
+    def test_films_cultes(self):
+        con, *_ = catalogue(TRAKT[:3])  # Skyfall n'est pas vu
+        self.addCleanup(con.close)
+        self.assertEqual([(l["titre"], l["box_office"], l["rotten"], l["metacritic"])
+                          for l in requetes.films_cultes(con)], [("Skyfall", 50000000, 92, 81)])
+        con.execute("UPDATE film SET box_office = 300000000 WHERE tmdb_id = 3")  # rentable : pas culte
+        self.assertEqual(requetes.films_cultes(con), [])
+        con.execute("UPDATE film SET box_office = 1000000 WHERE tmdb_id = 3")  # sorti en streaming
+        self.assertEqual(requetes.films_cultes(con), [])
+
+    def test_carte(self):
+        con, *_ = catalogue(TRAKT[:3])
+        self.addCleanup(con.close)
+        rubriques = {r[0]: r[2] for r in site.fil(site.Donnees(con, "2026-01-01"), "2026-01-01")}
+        carte = rubriques["Films cultes"][0]
+        self.assertIn("Skyfall", carte)
+        self.assertIn("Recommandé car", carte)
+        self.assertNotIn("Metacritic", carte)
 
 
 class Wikipedia(unittest.TestCase):

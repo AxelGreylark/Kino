@@ -39,6 +39,11 @@ CREATE TABLE IF NOT EXISTS film (
     saga_id        INTEGER,
     saga           TEXT,
     bande_annonce  TEXT,                       -- clé de la vidéo YouTube
+    note           REAL,                       -- moyenne des spectateurs sur TMDB, sur 10
+    box_office     INTEGER,                    -- recettes mondiales en dollars (Wikidata)
+    budget         INTEGER,                    -- en dollars (Wikidata)
+    rotten         INTEGER,                    -- Rotten Tomatoes, % de critiques positives (Wikidata)
+    metacritic     INTEGER,                    -- sur 100 (Wikidata)
     genres         TEXT,                       -- identifiants de genres TMDB, séparés par des virgules
     dans_plex      INTEGER NOT NULL DEFAULT 0,
     a_l_affiche    INTEGER NOT NULL DEFAULT 0,  -- en salle en France en ce moment

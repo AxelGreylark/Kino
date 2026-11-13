@@ -280,3 +280,27 @@ def personne(con, nom):
             for f in films
         ],
     }
+
+
+# Film culte : boudé en salle, mais aimé des critiques et du public.
+CULTE_NOTE = 7.2          # moyenne des spectateurs sur TMDB, sur 10…
+CULTE_VOTES = 500         # … sur assez de votes pour compter
+CULTE_ROTTEN = 80         # % de critiques positives sur Rotten Tomatoes…
+CULTE_METACRITIC = 70     # … ou note Metacritic
+CULTE_RENTABLE = 2        # en dessous de deux fois son budget, un film perd de l'argent
+CULTE_PETIT = 15_000_000  # sans budget connu : recettes sous ce seuil, en dollars
+CULTE_STREAMING = 20      # recettes 20 fois sous le budget : sorti en streaming, pas boudé en salle
+
+
+def films_cultes(con):
+    """Films pas encore vus, échecs en salle mais bien notés par la critique et le public,
+    les mieux notés d'abord."""
+    return [dict(l) for l in con.execute(
+        """SELECT tmdb_id, titre, annee, note, box_office, budget, rotten, metacritic FROM film
+           WHERE tmdb_id NOT IN (SELECT film_id FROM visionnage)
+             AND votes >= ? AND note >= ? AND (rotten >= ? OR metacritic >= ?)
+             AND box_office > 0
+             AND (CASE WHEN budget > 0 THEN box_office < budget * ? AND box_office * ? > budget
+                       ELSE box_office < ? END)
+           ORDER BY note DESC""",
+        (CULTE_VOTES, CULTE_NOTE, CULTE_ROTTEN, CULTE_METACRITIC, CULTE_RENTABLE, CULTE_STREAMING, CULTE_PETIT))]

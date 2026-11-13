@@ -71,6 +71,7 @@ class Donnees:
         # Mes œuvres de chaque personne à un poste clé (une saga compte pour une).
         self.oeuvres_vues = requetes.oeuvres_vues(con)
         self.a_voir = requetes.a_voir(con, limite=50, aujourdhui=aujourdhui)
+        self.cultes = requetes.films_cultes(con)
         # Une page pour qui compte : un poste clé, une filmographie, ou plusieurs films.
         self.avec_page = {
             p for p, cs in self.credits_personne.items()
@@ -415,6 +416,11 @@ def fil(d, jour):
                       [_carte_a_voir(d, l) for l in _du_jour(hasard, ailleurs)]))
     rubriques.append(("Déjà sur ton Plex", "À voir ce soir, sans rien télécharger.",
                       [_carte_a_voir(d, l) for l in plex[:PAR_RUBRIQUE]]))
+
+    # Seulement les cultes reliés à mes films, les mieux reliés d'abord.
+    cultes = sorted((l["tmdb_id"] for l in d.cultes if l["tmdb_id"] in d.scores), key=lambda i: -d.scores[i])
+    rubriques.append(("Films cultes", "Boudés en salle, aimés des critiques et du public, et reliés à tes films.",
+                      [_carte_recommande(d, i, "Film culte") for i in _du_jour(hasard, cultes)]))
 
     realisateurs = a_suivre(d, REALISATION)
     rubriques.append(("Réalisateurs à suivre", "Tu as vu au moins deux de leurs films ; il en reste.",

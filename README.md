@@ -75,6 +75,11 @@ Brouillon de l'interface, avant l'app SwiftUI : un site statique régénéré à
 - **Fil** : une vingtaine de cartes, les mêmes toute la journée. Les films vus
   récents d'abord, puis un mélange de films vus sans date, de personnes qui
   reviennent et de films à voir.
+- **Films cultes** : des films pas encore vus, boudés en salle (recettes sous deux
+  fois le budget, ou sous 15 M$ sans budget connu) mais aimés de la critique
+  (Rotten Tomatoes 80 % ou Metacritic 70) et du public (7,2/10 sur TMDB, 500 votes).
+  Box-office, budget et critiques viennent de Wikidata, retrouvés par
+  l'identifiant TMDB. Seuls ceux reliés à tes films sont proposés, avec ce qui les relie.
 - **Fiche film** : les postes clés avec « N de tes films » à côté de chaque nom
   qui revient, le reste du générique replié par département, la saga, et la
   bande-annonce YouTube (en VO, sinon en anglais, sinon en français ; le lecteur ne se charge
