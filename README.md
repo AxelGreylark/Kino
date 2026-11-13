@@ -83,6 +83,24 @@ Brouillon de l'interface, avant l'app SwiftUI : un site statique régénéré à
 - **Marquer vu** depuis la fiche d'un film pas encore vu (aujourd'hui, ou date
   inconnue) : la ligne s'ajoute à `vus.tsv` sur la mediabox, et le site la
   montre au prochain `sync`.
+- **Dans Momo** : sur la fiche d'un film ou d'une personne, les articles de la
+  bibliothèque Momo qui lui sont consacrés, ouverts dans l'app par un lien `feuillet://`.
+
+`python3 -m kino momo` (sur le Mac, avec Ollama) relie les articles de Momo aux
+films et aux personnes, puis régénère le site. La recherche plein texte de l'index
+de Dis Momo (`MOMO_INDEX`, `~/momo-rag/index.sqlite` par défaut) propose :
+
+- pour les films, les articles dont un passage cite un film vu et son réalisateur ;
+- pour les personnes, ceux qui citent en entier le nom de quelqu'un qui revient dans
+  au moins deux films vus à la réalisation, au scénario, à l'image, au montage, à la
+  musique, aux costumes ou à la production (pas les interprètes).
+
+Le modèle local (`MOMO_MODELE`, `gemma4:26b-mlx` par défaut) lit chaque article
+avec la liste de ce qu'il pourrait traiter (pour un film, aussi les autres volets
+de sa saga ; pour une personne, son métier et quelques films) et dit seul ce qui en
+est le sujet. Ses avis restent dans `momo.json` (personnel, non versionné) : un
+article n'est relu que si sa liste de candidats change, et `sync` se contente de
+les afficher.
 
 Avec `KINO_DISTANT=root@mediabox:/opt/kino`, la mediabox garde `vus.tsv` et
 `notes.tsv` (ils y font foi : `sync` et `ajouter` les rapatrient puis les y

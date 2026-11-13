@@ -10,6 +10,7 @@ from collections import defaultdict
 from datetime import date
 from html import escape
 from pathlib import Path
+from urllib.parse import quote
 
 from . import requetes
 from .catalogue import LONG_METRAGE
@@ -43,8 +44,10 @@ ORDRE_CLES = ["Director", "Screenplay", "Writer", "Story", "Director of Photogra
 class Donnees:
     """Tout le catalogue en mémoire : une passe de lecture, puis des milliers de pages."""
 
-    def __init__(self, con, aujourdhui):
+    def __init__(self, con, aujourdhui, momo=None):
         self.aujourdhui = aujourdhui
+        # Articles de Momo consacrés à chaque film, à chaque personne.
+        self.momo_films, self.momo_personnes = momo or ({}, {})
         self.films = {l["tmdb_id"]: dict(l) for l in con.execute("SELECT * FROM film")}
         self.personnes = {l["tmdb_id"]: dict(l) for l in con.execute("SELECT * FROM personne")}
         self.credits_film, self.credits_personne = defaultdict(list), defaultdict(list)
@@ -466,6 +469,15 @@ def page_a_voir(d):
     return page("À voir", f"<h1>À voir</h1>\n<ol class=liste>{''.join(lignes)}</ol>")
 
 
+def _bloc_momo(articles):
+    if not articles:
+        return ""
+    return ("<section><h2>Dans Momo</h2><ul class=liste>" + "".join(
+        f'<li><a href="feuillet://read/{quote(str(a["id"]), safe="")}">{escape(a["titre"] or "Article")}</a>'
+        f'{" <span class=poste>" + escape(a["site"]) + "</span>" if a.get("site") else ""}</li>'
+        for a in articles) + "</ul></section>")
+
+
 def page_film(d, i):
     f = d.films[i]
     original = (f"<p class=original>{escape(f['titre_original'])}</p>"
@@ -518,6 +530,7 @@ def page_film(d, i):
             for c in sorted(gens, key=lambda c: (-d.nb_vus.get(c["personne_id"], 0), c["ordre"] or 0)))
         replies.append(f"<details><summary>{DEPARTEMENTS_FR.get(dep, dep)} ({len(gens)})</summary>"
                        f"<ul class=colonnes>{noms}</ul></details>")
+    momo = _bloc_momo(d.momo_films.get(i))
     partiel = ("" if f.get("complet") else
                "<p class=discret>Générique partiel : seules figurent les personnes reliées à tes films.</p>")
     corps = f"""<section class=entete>
@@ -526,6 +539,7 @@ def page_film(d, i):
   {vu}{plex}{saga}{raisons}
   <p class=synopsis>{escape(f.get('synopsis') or '')}</p></div>
 </section>
+{momo}
 <section><h2>Générique</h2>{partiel}<div class=postes-cles>{''.join(blocs)}</div>{''.join(replies)}</section>"""
     return page(f["titre"], corps)
 
@@ -573,6 +587,7 @@ def page_personne(d, p):
   <p class=infos>{escape(DEPARTEMENTS_FR.get(pers.get('metier'), pers.get('metier') or ''))}</p>
   <p class=infos>{escape(naissance)}</p><p class=total>{total}</p>{bio}</div>
 </section>
+{_bloc_momo(d.momo_personnes.get(p))}
 <section><h2>Tes films</h2><ul class=liste>{''.join(ligne(i) for i in vus)}</ul></section>
 {'<section><h2>À découvrir</h2><ul class=liste>' + ''.join(ligne(i) for i in manquants) + '</ul></section>' if manquants else ''}
 {collab}"""
@@ -603,10 +618,11 @@ def index_recherche(d):
 
 # --- Génération ----------------------------------------------------------------------
 
-def generer(con, dossier, jour=None):
-    """Écrit le site complet dans `dossier`, remplacé en entier. Renvoie le nombre de pages."""
+def generer(con, dossier, jour=None, momo=None):
+    """Écrit le site complet dans `dossier`, remplacé en entier. Renvoie le nombre de pages.
+    `momo` : ({film: articles de Momo}, {personne: articles de Momo})."""
     jour = jour or date.today().isoformat()
-    d = Donnees(con, jour)
+    d = Donnees(con, jour, momo)
     dossier = Path(dossier)
     provisoire = dossier.with_name(dossier.name + ".nouveau")
     shutil.rmtree(provisoire, ignore_errors=True)

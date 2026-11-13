@@ -1,6 +1,7 @@
 .env
 vus.tsv
 notes.tsv
+momo.json
 site/
 site.nouveau/
 *.sqlite

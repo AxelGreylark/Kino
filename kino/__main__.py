@@ -4,7 +4,7 @@ import argparse
 from datetime import date
 from pathlib import Path
 
-from . import distant, requetes, site
+from . import distant, momo, requetes, site
 from .base import ouvrir
 from .catalogue import construire
 from .config import charger
@@ -64,9 +64,14 @@ def cmd_sync(con, config, args):
 
 
 def cmd_site(con, config, args):
-    pages = site.generer(con, config.site)
+    pages = site.generer(con, config.site, momo=momo.consacres(config.momo))
     distant.publier(config, config.site)
     print(f"Site : {pages} pages dans {config.site}/" + (f", publiées sur {config.distant}" if config.distant else ""))
+
+
+def cmd_momo(con, config, args):
+    momo.relier(con, config)
+    cmd_site(con, config, args)
 
 
 def cmd_ajouter(con, config, args):
@@ -155,6 +160,8 @@ def main(argv=None):
     quand.add_argument("--sans-date", action="store_true", help="vu, sans savoir quand")
     s.set_defaults(action=cmd_ajouter)
 
+    sous.add_parser("momo", help="relier les articles de Momo aux films et aux personnes (modèle local, Ollama),"
+                    " puis régénérer le site").set_defaults(action=cmd_momo)
     sous.add_parser("stats", help="taille du catalogue").set_defaults(action=cmd_stats)
     sous.add_parser("site", help="régénérer le site (et le publier si KINO_DISTANT)").set_defaults(action=cmd_site)
 

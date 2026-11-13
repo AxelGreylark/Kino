@@ -21,6 +21,9 @@ class Config:
     notes: str = "notes.tsv"
     site: str = "site"
     distant: str = ""
+    momo: str = "momo.json"
+    momo_index: str = ""
+    momo_modele: str = "gemma4:26b-mlx"
 
 
 def lire_env(chemin):
@@ -55,4 +58,7 @@ def charger(env=None, fichier=".env"):
         notes=v.get("KINO_NOTES", "") or "notes.tsv",
         site=v.get("KINO_SITE", "") or "site",
         distant=v.get("KINO_DISTANT", "").rstrip("/"),
+        momo=v.get("KINO_MOMO", "") or "momo.json",
+        momo_index=v.get("MOMO_INDEX", "") or str(Path.home() / "momo-rag" / "index.sqlite"),
+        momo_modele=v.get("MOMO_MODELE", "") or "gemma4:26b-mlx",
     )

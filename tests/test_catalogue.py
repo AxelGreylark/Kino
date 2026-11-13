@@ -2,11 +2,12 @@
 
 import json
 import random
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
-from kino import distant, requetes, serveur, site
+from kino import distant, momo, requetes, serveur, site
 from kino.base import ouvrir
 from kino.catalogue import construire
 from kino.config import Config
@@ -430,6 +431,67 @@ class Serveur(unittest.TestCase):
         d = site.Donnees(con, "2026-01-01")
         self.assertIn('class=marquer data-film="4"', site.page_film(d, 4))
         self.assertNotIn("class=marquer", site.page_film(d, 1))
+
+
+class Momo(unittest.TestCase):
+    """Index Momo factice : mêmes tables que celui de momo-rag (chunks, words, cards)."""
+
+    def setUp(self):
+        self.con, *_ = catalogue(TRAKT)
+        self.addCleanup(self.con.close)
+        dossier = Path(tempfile.mkdtemp())
+        self.index, self.json = dossier / "index.sqlite", dossier / "momo.json"
+        i = sqlite3.connect(self.index)
+        i.executescript("""CREATE TABLE chunks (path, meta, text, vector);
+            CREATE VIRTUAL TABLE words USING fts5(text, tokenize='unicode61 remove_diacritics 2');
+            CREATE TABLE cards (path, hash, meta, card, vector);""")
+        for n, (ident, titre, texte) in enumerate([
+                ("a1", "Sicario, critique", "Avec Sicario, Denis Villeneuve filme la frontière."),
+                ("a2", "Villeneuve, une carrière", "De Sicario à Blade Runner 2049, Villeneuve…"),
+                ("a3", "Sans rapport", "Un article sur la cuisine."),
+                ("a4", "Portrait de Roger Deakins", "Roger Deakins éclaire Sicario.")], 1):
+            meta = json.dumps({"id": ident, "title": titre, "site": "revue.fr"})
+            i.execute("INSERT INTO chunks (rowid, path, meta, text) VALUES (?, '', ?, ?)", (n, meta, texte))
+            i.execute("INSERT INTO words (rowid, text) VALUES (?, ?)", (n, texte))
+            i.execute("INSERT INTO cards (path, meta, card) VALUES ('', ?, 'résumé')", (meta,))
+        i.commit()
+        i.close()
+        self.config = Config(momo=str(self.json), momo_index=str(self.index), momo_modele="essai")
+        self.lus = []
+
+        def juger(texte, modele):
+            self.lus.append(texte)
+            return [1] if "Sicario, critique" in texte else [10] if "Portrait" in texte else []
+        original, momo.juger = momo.juger, juger
+        self.addCleanup(setattr, momo, "juger", original)
+
+    def test_candidats(self):
+        index = sqlite3.connect(self.index)
+        self.addCleanup(index.close)
+        articles, _ = momo.candidats(self.con, index)
+        self.assertEqual(sorted(articles), ["a1", "a2"])  # a4 ne nomme pas le réalisateur
+        self.assertEqual(sorted(articles["a2"][2]), [1, 2])
+        articles, fiches = momo.candidats_personnes(self.con, index)
+        self.assertEqual(sorted(fiches), [10, 11, 12])  # deux films vus à un poste important
+        self.assertEqual({a: v[2] for a, v in articles.items()}, {"a1": [11], "a4": [10]})
+
+    def test_relier_puis_ne_relire_que_le_nouveau(self):
+        momo.relier(self.con, self.config)
+        self.assertEqual(len(self.lus), 4)  # 2 articles pour les films, 2 pour les personnes
+        films, personnes = momo.consacres(self.json)
+        self.assertEqual(films, {1: [{"id": "a1", "titre": "Sicario, critique", "site": "revue.fr"}]})
+        self.assertEqual(list(personnes), [10])
+        momo.relier(self.con, self.config)
+        self.assertEqual(len(self.lus), 4)  # rien de changé : rien à relire
+
+    def test_fiche_film(self):
+        momo.relier(self.con, self.config)
+        d = site.Donnees(self.con, "2026-01-01", momo.consacres(self.json))
+        self.assertIn('<a href="feuillet://read/a1">Sicario, critique</a>', site.page_film(d, 1))
+        self.assertNotIn("Dans Momo", site.page_film(d, 2))
+        self.assertIn('<a href="feuillet://read/a4">Portrait de Roger Deakins</a>', site.page_personne(d, 10))
+        self.assertNotIn("Dans Momo", site.page_personne(d, 11))
+        self.assertEqual(momo.consacres(Path(self.json).with_name("absent.json")), ({}, {}))
 
 
 class Liste(unittest.TestCase):
