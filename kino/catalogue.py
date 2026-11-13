@@ -2,9 +2,12 @@
 
 from datetime import date
 
-from . import wikipedia
+from . import requetes, wikipedia
 from .base import POSTES_CLES, ROLES_CLES, vider_catalogue
 from .requetes import GENRES_ECARTES
+
+# Films à voir qui reçoivent une bande-annonce, en plus des films vus et en salle.
+A_VOIR_AVEC_BANDE_ANNONCE = 300
 
 LONG_METRAGE = 60   # minutes
 
@@ -107,6 +110,19 @@ def _filmographie(con, p):
                 continue  # projets sans date de sortie : annoncés, abandonnés
             _film(con, c, complet=False)
             _credit(con, c["id"], p["id"], c, distribution)
+
+
+def choisir_bande_annonce(videos, langue_originale=None):
+    """Clé YouTube de la meilleure bande-annonce : en VO d'abord, puis en anglais, puis en français ;
+    officielle, puis la plus récente."""
+    candidates = [v for v in videos or [] if v.get("site") == "YouTube" and v.get("key")
+                  and v.get("type") in ("Trailer", "Teaser")]
+    candidates.sort(key=lambda v: v.get("published_at") or "", reverse=True)
+    ordre = list(dict.fromkeys(x for x in (langue_originale, "en", "fr") if x))
+    candidates.sort(key=lambda v: (v.get("type") != "Trailer",
+                                   ordre.index(v.get("iso_639_1")) if v.get("iso_639_1") in ordre else len(ordre),
+                                   not v.get("official")))
+    return candidates[0]["key"] if candidates else None
 
 
 def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_affiche=(), journal=print):
@@ -237,6 +253,17 @@ def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_a
                         " VALUES (?, ?, 'saga', 'tmdb')",
                         (a["id"], b["id"]),
                     )
+
+    # Bandes-annonces en VO : films vus, en salle, et les mieux reliés parmi les films à voir.
+    films = [l["tmdb_id"] for l in con.execute("SELECT tmdb_id FROM film WHERE complet = 1")]
+    films += [f["id"] for f in requetes.a_voir(con, limite=A_VOIR_AVEC_BANDE_ANNONCE)]
+    langues = {l["tmdb_id"]: l["langue"] for l in con.execute("SELECT tmdb_id, langue FROM film")}
+    tmdb.precharger([tmdb.demande_videos(i, langues.get(i)) for i in films])
+    for i in films:
+        chemin, params = tmdb.demande_videos(i, langues.get(i))
+        cle = choisir_bande_annonce((tmdb.obtenir(chemin, **params) or {}).get("results"), langues.get(i))
+        if cle:
+            con.execute("UPDATE film SET bande_annonce = ? WHERE tmdb_id = ?", (cle, i))
 
     if dans_plex:
         con.executemany("UPDATE film SET dans_plex = 1 WHERE tmdb_id = ?", [(i,) for i in dans_plex])

@@ -76,7 +76,9 @@ Brouillon de l'interface, avant l'app SwiftUI : un site statique régénéré à
   récents d'abord, puis un mélange de films vus sans date, de personnes qui
   reviennent et de films à voir.
 - **Fiche film** : les postes clés avec « N de tes films » à côté de chaque nom
-  qui revient, le reste du générique replié par département, la saga.
+  qui revient, le reste du générique replié par département, la saga, et la
+  bande-annonce YouTube (en VO, sinon en anglais, sinon en français ; le lecteur ne se charge
+  qu'au clic) pour les films vus, en salle et les 300 mieux reliés à voir.
 - **Fiche personne** : ses films vus, ce qui manque trié par score, ses
   collaborateurs réguliers, la biographie : l'introduction de l'article Wikipédia
   en français, trouvé par l'identifiant Wikidata que donne TMDB (pas de recherche

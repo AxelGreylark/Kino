@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS film (
     votes          INTEGER,
     saga_id        INTEGER,
     saga           TEXT,
+    bande_annonce  TEXT,                       -- clé de la vidéo YouTube
     genres         TEXT,                       -- identifiants de genres TMDB, séparés par des virgules
     dans_plex      INTEGER NOT NULL DEFAULT 0,
     a_l_affiche    INTEGER NOT NULL DEFAULT 0,  -- en salle en France en ce moment

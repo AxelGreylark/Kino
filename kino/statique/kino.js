@@ -79,3 +79,15 @@ document.querySelectorAll(".marquer button").forEach((bouton) => bouton.addEvent
     bloc.querySelector(".erreur").hidden = false;
   }
 }));
+
+// Bande-annonce : l'image d'abord, le lecteur YouTube seulement au clic.
+document.querySelectorAll(".bande-annonce").forEach((bouton) => {
+  bouton.addEventListener("click", () => {
+    const cadre = document.createElement("iframe");
+    cadre.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(bouton.dataset.video)}?autoplay=1&rel=0`;
+    cadre.className = "bande-annonce";
+    cadre.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+    cadre.allowFullscreen = true;
+    bouton.replaceWith(cadre);
+  });
+});

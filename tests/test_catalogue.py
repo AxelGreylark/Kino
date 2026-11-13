@@ -11,7 +11,7 @@ from urllib.parse import unquote_plus as unquote
 
 from kino import distant, momo, requetes, serveur, site
 from kino.base import ouvrir
-from kino.catalogue import construire
+from kino.catalogue import choisir_bande_annonce, construire
 from kino.config import Config
 from kino.sources import (liste_visionnages, noter_visionnages, plex_films, plex_historique,
                           trakt_visionnages)
@@ -71,6 +71,13 @@ SAGAS = {90: {"id": 90, "parts": [
     {"id": 8, "title": "Blade Runner", "release_date": "1982-06-25"}]}}
 
 
+VIDEOS = {1: {"results": [
+    {"site": "YouTube", "key": "teaser", "type": "Teaser", "iso_639_1": "fr", "official": True},
+    {"site": "YouTube", "key": "vo", "type": "Trailer", "iso_639_1": "en", "official": True},
+    {"site": "YouTube", "key": "vf", "type": "Trailer", "iso_639_1": "fr", "official": True},
+    {"site": "Vimeo", "key": "ailleurs", "type": "Trailer", "iso_639_1": "fr", "official": True}]}}
+
+
 class FauxTMDB:
     def __init__(self):
         self.urls = []
@@ -88,6 +95,8 @@ class FauxTMDB:
                                               "extract": "Roger Deakins ( ), né en 1949, est un directeur"
                                                          " de la photographie britannique.\n\nIl a éclairé Sicario."}}}}
         chemin = url.split("/3", 1)[1].split("?")[0]
+        if chemin.endswith("/videos"):
+            return VIDEOS.get(int(chemin.split("/")[2]), {"results": []})
         _, genre, ident = chemin.split("/")
         if genre == "find":
             return {"movie_results": [{"id": 3}] if ident == "tt1074638" else []}
@@ -443,6 +452,21 @@ class Serveur(unittest.TestCase):
         d = site.Donnees(con, "2026-01-01")
         self.assertIn('class=marquer data-film="4"', site.page_film(d, 4))
         self.assertNotIn("class=marquer", site.page_film(d, 1))
+
+
+class BandeAnnonce(unittest.TestCase):
+    def test_choix_et_fiche(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        self.assertEqual(con.execute("SELECT bande_annonce FROM film WHERE tmdb_id = 1").fetchone()[0], "vo")
+        d = site.Donnees(con, "2026-01-01")
+        self.assertIn('data-video="vo"', site.page_film(d, 1))
+        # Film japonais : la VO japonaise, sinon l'anglaise avant la française.
+        videos = VIDEOS[1]["results"] + [
+            {"site": "YouTube", "key": "ja", "type": "Trailer", "iso_639_1": "ja", "official": False}]
+        self.assertEqual(choisir_bande_annonce(videos, "ja"), "ja")
+        self.assertEqual(choisir_bande_annonce(VIDEOS[1]["results"], "ja"), "vo")
+        self.assertNotIn("Bande-annonce", site.page_film(d, 2))
 
 
 class Wikipedia(unittest.TestCase):

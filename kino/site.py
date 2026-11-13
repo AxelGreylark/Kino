@@ -531,6 +531,13 @@ def page_film(d, i):
         replies.append(f"<details><summary>{DEPARTEMENTS_FR.get(dep, dep)} ({len(gens)})</summary>"
                        f"<ul class=colonnes>{noms}</ul></details>")
     momo = _bloc_momo(d.momo_films.get(i))
+    bande = ""
+    if f.get("bande_annonce"):
+        cle = escape(f["bande_annonce"])
+        # La vidéo ne se charge qu'au clic : YouTube pèse lourd sur chaque page sinon.
+        bande = (f'<section><h2>Bande-annonce</h2><button class=bande-annonce data-video="{cle}" '
+                 f'style="background-image:url(https://i.ytimg.com/vi/{cle}/hqdefault.jpg)">'
+                 '<span>Lire</span></button></section>')
     partiel = ("" if f.get("complet") else
                "<p class=discret>Générique partiel : seules figurent les personnes reliées à tes films.</p>")
     corps = f"""<section class=entete>
@@ -539,6 +546,7 @@ def page_film(d, i):
   {vu}{plex}{saga}{raisons}
   <p class=synopsis>{escape(f.get('synopsis') or '')}</p></div>
 </section>
+{bande}
 {momo}
 <section><h2>Générique</h2>{partiel}<div class=postes-cles>{''.join(blocs)}</div>{''.join(replies)}</section>"""
     return page(f["titre"], corps)

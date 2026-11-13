@@ -81,6 +81,10 @@ class TMDB:
             {"language": self.config.langue, "append_to_response": "movie_credits,external_ids"},
         )
 
+    def demande_videos(self, tmdb_id, langue_originale=None):
+        langues = ",".join(dict.fromkeys(x for x in (langue_originale, "en", "fr", "null") if x))
+        return (f"/movie/{tmdb_id}/videos", {"language": self.config.langue, "include_video_language": langues})
+
     def demande_saga(self, saga_id):
         return (f"/collection/{saga_id}", {"language": self.config.langue})
 
