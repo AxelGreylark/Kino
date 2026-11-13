@@ -481,6 +481,21 @@ class BandeAnnonce(unittest.TestCase):
         self.assertNotIn("Bande-annonce", site.page_film(d, 2))
 
 
+class ParTravail(unittest.TestCase):
+    def test_groupes(self):
+        departements = {1: {"Directing", "Production"}, 2: {"Production"}, 3: {"Acting"}, 4: {"Production"}}
+        self.assertEqual(site._par_travail([1, 2, 3, 4], departements),
+                         [("Production", [2, 4]), ("Directing", [1]), ("Acting", [3])])
+        self.assertEqual(site._par_travail([1, 2, 3, 4], departements, "Acting")[0], ("Acting", [3]))
+
+    def test_propre_role(self):
+        for role in ("Self", "self", "Himself - Interviewee", "Self (archive footage)", "(archive footage)",
+                     "Steven Spielberg / Famous Director"):
+            self.assertTrue(site.dans_son_propre_role(role, "Steven Spielberg"), role)
+        for role in ("Tourist at Airport (uncredited)", "", "Selfridge"):
+            self.assertFalse(site.dans_son_propre_role(role, "Steven Spielberg"), role)
+
+
 class Remerciements(unittest.TestCase):
     def test_pas_de_credit(self):
         con, *_ = catalogue(TRAKT)

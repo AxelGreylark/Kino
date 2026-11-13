@@ -4,6 +4,7 @@ personne, à voir, et un index pour la recherche. Régénéré à chaque sync.""
 import json
 import math
 import random
+import re
 import shutil
 import unicodedata
 from collections import defaultdict
@@ -31,6 +32,7 @@ DEPARTEMENTS_FR = {
     "Production": "Production",
     "Crew": "Équipe",
     "Acting": "Interprétation",
+    "Self": "Dans son propre rôle",
 }
 
 # Ordre d'affichage des postes clés sur la fiche film.
@@ -558,11 +560,36 @@ def page_film(d, i):
     return page(f["titre"], corps)
 
 
+# Quand une personne cumule les postes sur un film, il est rangé sous le plus marquant.
+ORDRE_DEPARTEMENTS = ["Directing", "Writing", "Camera", "Editing", "Sound", "Art", "Costume & Make-Up",
+                      "Visual Effects", "Lighting", "Acting", "Production", "Crew", "Self"]
+# Rôles qui ne sont pas des rôles : « Self », « Himself – Interviewee », « (archive footage) »…
+PROPRE_ROLE = re.compile(r"^\s*(self|himself|herself|themselves|lui-même|elle-même|soi-même)\b|^\s*\(archive footage\)\s*$",
+                         re.IGNORECASE)
+
+
+def dans_son_propre_role(role, nom):
+    role = (role or "").strip()
+    return bool(PROPRE_ROLE.search(role)) or bool(nom) and role.casefold().startswith(nom.casefold())
+
+
+def _par_travail(films, departements, metier=None):
+    """[(département, films)] : chaque film sous le département principal de la personne ;
+    son métier d'abord, puis les groupes les plus fournis."""
+    rang = lambda dep: ORDRE_DEPARTEMENTS.index(dep) if dep in ORDRE_DEPARTEMENTS else len(ORDRE_DEPARTEMENTS)
+    groupes = defaultdict(list)
+    for i in films:
+        groupes[min(departements[i], key=rang)].append(i)
+    return sorted(groupes.items(), key=lambda e: (e[0] != metier, -len(e[1]), rang(e[0])))
+
+
 def page_personne(d, p):
     pers = d.personnes.get(p) or {"nom": f"Personne {p}"}
-    par_film = defaultdict(set)
+    par_film, departements = defaultdict(set), defaultdict(set)
     for c in d.credits_personne[p]:
         par_film[c["film_id"]].add(poste_fr(c["poste"]))
+        propre = c["poste"] == "Actor" and dans_son_propre_role(c["role"], pers.get("nom"))
+        departements[c["film_id"]].add("Self" if propre else c["departement"])
     vus = sorted((i for i in par_film if i in d.vus),
                  key=lambda i: d.films[i].get("date_sortie") or "", reverse=True)
     manquants = sorted(
@@ -574,6 +601,16 @@ def page_personne(d, p):
         return (f"<li class=ligne>{_image(f.get('affiche'), 'w92', 'vignette', f['titre'])}<div>"
                 f"{_lien_film(d, i)}<br><span class=poste>{escape(', '.join(sorted(par_film[i])))}</span>"
                 f"{' <span class=plex>dans Plex</span>' if f.get('dans_plex') else ''}</div></li>")
+
+    def liste(titre, films):
+        if not films:
+            return ""
+        groupes = _par_travail(films, departements, pers.get("metier"))
+        if len(groupes) == 1:
+            return f"<section><h2>{titre}</h2><ul class=liste>{''.join(ligne(i) for i in films)}</ul></section>"
+        return f"<section><h2>{titre}</h2>" + "".join(
+            f"<h3 class=travail>{escape(DEPARTEMENTS_FR.get(dep, dep))} <span class=compteur>{len(fs)}</span></h3>"
+            f"<ul class=liste>{''.join(ligne(i) for i in fs)}</ul>" for dep, fs in groupes) + "</section>"
 
     total = (f"Vus {len(vus)} sur {len(vus) + len(manquants)}" if pers.get("filmographie")
              else f"{len(vus)} de tes films (filmographie non chargée)")
@@ -604,8 +641,8 @@ def page_personne(d, p):
   <p class=infos>{escape(naissance)}</p><p class=total>{total}</p>{bio}</div>
 </section>
 {_bloc_momo(d.momo_personnes.get(p))}
-<section><h2>Tes films</h2><ul class=liste>{''.join(ligne(i) for i in vus)}</ul></section>
-{'<section><h2>À découvrir</h2><ul class=liste>' + ''.join(ligne(i) for i in manquants) + '</ul></section>' if manquants else ''}
+{liste("Tes films", vus)}
+{liste("À découvrir", manquants)}
 {collab}"""
     return page(pers["nom"], corps)
 
