@@ -26,11 +26,12 @@ DEAKINS = (10, "Roger Deakins", "Camera", "Director of Photography")
 VILLENEUVE = (11, "Denis Villeneuve", "Directing", "Director")
 WALKER = (12, "Joe Walker", "Editing", "Editor")
 GRIP = (13, "Un Machiniste", "Camera", "Grip")
+MERCI = (14, "Un Ami", "Crew", "Thanks")
 
 FILMS = {
     1: {"id": 1, "title": "Sicario", "release_date": "2015-09-17", "runtime": 121,
         "credits": {"cast": [{"id": 20, "name": "Emily Blunt", "character": "Kate", "order": 0}],
-                    "crew": equipe(DEAKINS, VILLENEUVE, WALKER, GRIP)}},
+                    "crew": equipe(DEAKINS, VILLENEUVE, WALKER, GRIP, MERCI)}},
     2: {"id": 2, "title": "Blade Runner 2049", "release_date": "2017-10-04",
         "belongs_to_collection": {"id": 90, "name": "Blade Runner"},
         "credits": {"cast": [], "crew": equipe(DEAKINS, VILLENEUVE, WALKER)}},
@@ -478,6 +479,13 @@ class BandeAnnonce(unittest.TestCase):
         self.assertEqual(choisir_bande_annonce(videos, "ja"), "ja")
         self.assertEqual(choisir_bande_annonce(VIDEOS[1]["results"], "ja"), "vo")
         self.assertNotIn("Bande-annonce", site.page_film(d, 2))
+
+
+class Remerciements(unittest.TestCase):
+    def test_pas_de_credit(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM credit WHERE poste = 'Thanks'").fetchone()[0], 0)
 
 
 class Cultes(unittest.TestCase):

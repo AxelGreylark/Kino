@@ -70,7 +70,13 @@ def _personne(con, p):
     )
 
 
+# Pas une participation au film : ni lien, ni ligne sur les fiches.
+POSTES_IGNORES = {"Thanks"}
+
+
 def _credit(con, film_id, personne_id, c, distribution):
+    if not distribution and c.get("job") in POSTES_IGNORES:
+        return
     if distribution:
         departement, poste = "Acting", "Actor"
         role, ordre = c.get("character") or "", c.get("order")
