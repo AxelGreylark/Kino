@@ -564,7 +564,9 @@ def page_personne(d, p):
     total = (f"Vus {len(vus)} sur {len(vus) + len(manquants)}" if pers.get("filmographie")
              else f"{len(vus)} de tes films (filmographie non chargée)")
     naissance = " · ".join(x for x in (pers.get("naissance"), pers.get("lieu")) if x)
-    bio = (f"<details class=bio><summary>Biographie</summary><p>{escape(pers['biographie'])}</p></details>"
+    source = (f'<p class=discret>Source : <a href="{escape(pers["bio_source"])}">Wikipédia</a></p>'
+              if pers.get("bio_source") else "")
+    bio = (f"<details class=bio><summary>Biographie</summary><p>{escape(pers['biographie'])}</p>{source}</details>"
            if pers.get("biographie") else "")
 
     # Collaborateurs réguliers : qui partage au moins deux de mes films, à des postes clés.

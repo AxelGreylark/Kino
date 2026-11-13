@@ -2,10 +2,12 @@
 
 import json
 import random
+import re
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import unquote_plus as unquote
 
 from kino import distant, momo, requetes, serveur, site
 from kino.base import ouvrir
@@ -75,6 +77,16 @@ class FauxTMDB:
 
     def __call__(self, url, entetes=None):
         self.urls.append(url)
+        if "wikidata.org" in url:  # Deakins a un article en français, Villeneuve seulement en anglais
+            ids, langue = re.search(r"ids=([^&]+).*sitefilter=(\w\w)wiki", unquote(url)).groups()
+            liens = {("Q1", "fr"): "Roger Deakins", ("Q2", "en"): "Denis Villeneuve"}
+            return {"entities": {q: {"sitelinks": {f"{langue}wiki": {"title": liens[q, langue]}}
+                                     if (q, langue) in liens else {}} for q in ids.split("|")}}
+        if "wikipedia.org" in url:  # le titre demandé est redirigé
+            return {"query": {"redirects": [{"from": "Roger Deakins", "to": "Roger Alexander Deakins"}],
+                              "pages": {"1": {"title": "Roger Alexander Deakins",
+                                              "extract": "Roger Deakins ( ), né en 1949, est un directeur"
+                                                         " de la photographie britannique.\n\nIl a éclairé Sicario."}}}}
         chemin = url.split("/3", 1)[1].split("?")[0]
         _, genre, ident = chemin.split("/")
         if genre == "find":
@@ -431,6 +443,25 @@ class Serveur(unittest.TestCase):
         d = site.Donnees(con, "2026-01-01")
         self.assertIn('class=marquer data-film="4"', site.page_film(d, 4))
         self.assertNotIn("class=marquer", site.page_film(d, 1))
+
+
+class Wikipedia(unittest.TestCase):
+    def test_biographies(self):
+        PERSONNES[10]["external_ids"] = {"wikidata_id": "Q1"}
+        PERSONNES[11]["external_ids"] = {"wikidata_id": "Q2"}
+        PERSONNES[11]["biography"] = "Biographie TMDB en français."
+        self.addCleanup(lambda: [PERSONNES[i].pop("external_ids") for i in (10, 11)])
+        self.addCleanup(PERSONNES[11].pop, "biography")
+        con, faux, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        bios = {l["tmdb_id"]: (l["biographie"], l["bio_source"]) for l in con.execute(
+            "SELECT tmdb_id, biographie, bio_source FROM personne WHERE tmdb_id IN (10, 11)")}
+        self.assertEqual(bios[10], ("Roger Deakins, né en 1949, est un directeur de la photographie britannique."
+                                    "\nIl a éclairé Sicario.", "https://fr.wikipedia.org/wiki/Roger_Deakins"))
+        # TMDB en français passe avant Wikipédia en anglais.
+        self.assertEqual(bios[11], ("Biographie TMDB en français.", None))
+        self.assertIn("Source : <a href=\"https://fr.wikipedia.org/wiki/Roger_Deakins\">Wikipédia</a>",
+                      site.page_personne(site.Donnees(con, "2026-01-01"), 10))
 
 
 class Momo(unittest.TestCase):

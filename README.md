@@ -78,7 +78,10 @@ Brouillon de l'interface, avant l'app SwiftUI : un site statique régénéré à
 - **Fiche film** : les postes clés avec « N de tes films » à côté de chaque nom
   qui revient, le reste du générique replié par département, la saga.
 - **Fiche personne** : ses films vus, ce qui manque trié par score, ses
-  collaborateurs réguliers, la biographie (en anglais si TMDB n'a rien en français).
+  collaborateurs réguliers, la biographie : l'introduction de l'article Wikipédia
+  en français, trouvé par l'identifiant Wikidata que donne TMDB (pas de recherche
+  par nom, donc pas d'homonyme) ; à défaut TMDB en français, Wikipédia en anglais,
+  puis TMDB en anglais.
 - **À voir**, une recherche sur tout le catalogue, et le fil d'Ariane du parcours.
 - **Marquer vu** depuis la fiche d'un film pas encore vu (aujourd'hui, ou date
   inconnue) : la ligne s'ajoute à `vus.tsv` sur la mediabox, et le site la

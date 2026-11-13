@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS personne (
     deces         TEXT,
     lieu          TEXT,
     biographie    TEXT,
+    bio_source    TEXT,                    -- page Wikipédia d'où vient la biographie
+    wikidata      TEXT,
     photo         TEXT,
     filmographie  INTEGER NOT NULL DEFAULT 0  -- 1 : toute sa filmographie est dans la base
 );

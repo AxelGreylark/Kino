@@ -2,6 +2,7 @@
 
 from datetime import date
 
+from . import wikipedia
 from .base import POSTES_CLES, ROLES_CLES, vider_catalogue
 from .requetes import GENRES_ECARTES
 
@@ -92,11 +93,11 @@ def _generique(con, f):
 def _filmographie(con, p):
     con.execute(
         """UPDATE personne SET imdb_id=?, nom=?, metier=?, naissance=?, deces=?, lieu=?,
-               biographie=?, photo=?, filmographie=1 WHERE tmdb_id=?""",
+               biographie=?, photo=?, wikidata=?, filmographie=1 WHERE tmdb_id=?""",
         (
             p.get("imdb_id"), p.get("name"), p.get("known_for_department"), p.get("birthday"),
             p.get("deathday"), p.get("place_of_birth"), p.get("biography") or None,
-            p.get("profile_path"), p["id"],
+            p.get("profile_path"), (p.get("external_ids") or {}).get("wikidata_id"), p["id"],
         ),
     )
     films = p.get("movie_credits") or {}
@@ -206,7 +207,10 @@ def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_a
                 break
     journal(f"Premiers films cherchés pour {len(realisateurs)} réalisateurs")
 
-    # Biographies : TMDB n'en a souvent qu'en anglais.
+    # Biographies : Wikipédia en français d'abord, puis TMDB en français, Wikipédia en
+    # anglais, enfin TMDB en anglais.
+    wikipedia.biographies(con, tmdb, "fr", journal=journal)
+    wikipedia.biographies(con, tmdb, "en", seulement_sans_bio=True, journal=journal)
     sans_bio = [l["tmdb_id"] for l in con.execute(
         "SELECT tmdb_id FROM personne WHERE filmographie = 1 AND COALESCE(biographie, '') = ''")]
     tmdb.precharger([(f"/person/{i}", {"language": "en-US"}) for i in sans_bio])

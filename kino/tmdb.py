@@ -77,7 +77,8 @@ class TMDB:
     def demande_personne(self, tmdb_id):
         return (
             f"/person/{tmdb_id}",
-            {"language": self.config.langue, "append_to_response": "movie_credits"},
+            # external_ids : l'identifiant Wikidata, qui mène sans ambiguïté à Wikipédia.
+            {"language": self.config.langue, "append_to_response": "movie_credits,external_ids"},
         )
 
     def demande_saga(self, saga_id):

@@ -6,7 +6,7 @@ import time
 import urllib.error
 import urllib.request
 
-AGENT = "kino/0.1"
+AGENT = "kino/0.1 (outil personnel, catalogue de films)"  # Wikimédia veut un agent qui se décrit
 
 
 class ErreurReseau(Exception):
