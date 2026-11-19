@@ -44,6 +44,12 @@ CREATE TABLE IF NOT EXISTS film (
     budget         INTEGER,                    -- en dollars (Wikidata)
     rotten         INTEGER,                    -- Rotten Tomatoes, % de critiques positives (Wikidata)
     metacritic     INTEGER,                    -- sur 100 (Wikidata)
+    independant    INTEGER NOT NULL DEFAULT 0,
+    mots_cles      TEXT,                       -- mots-clés TMDB (en anglais), séparés par |
+    recompense     TEXT,
+    selection      TEXT,                       -- festivals où le film a été sélectionné, séparés par « · »                       -- prix de festival, séparés par « · » (Wikidata)  -- cinéma indépendant (mot-clé ou distributeur TMDB)
+    itunes         TEXT,                       -- page iTunes, si sorti depuis peu en vidéo
+    allocine       TEXT,                       -- identifiant AlloCiné, pour les séances (Wikidata)
     genres         TEXT,                       -- identifiants de genres TMDB, séparés par des virgules
     dans_plex      INTEGER NOT NULL DEFAULT 0,
     a_l_affiche    INTEGER NOT NULL DEFAULT 0,  -- en salle en France en ce moment

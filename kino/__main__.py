@@ -1,39 +1,63 @@
 """Ligne de commande : python3 -m kino <commande>."""
 
 import argparse
+import json
 from datetime import date
 from pathlib import Path
 
-from . import distant, momo, requetes, site
+from . import distant, itunes, momo, requetes, site
 from .base import ouvrir
 from .catalogue import construire
 from .config import charger
-from .sources import (liste_visionnages, noter_visionnages, plex_films, plex_historique,
-                      trakt_notes, trakt_visionnages)
+from .reseau import ErreurReseau
+from .sources import (lire_marques, lire_notes, lire_pas_vus, liste_visionnages, noter_visionnages, plex_films, plex_historique,
+                      sans_echos, trakt_notes, trakt_visionnages)
 from .tmdb import TMDB, choisir
+
+
+def lire_bibliotheque_plex(config):
+    """Les films du serveur Plex ; s'il ne répond pas (Mac hors de la maison, ou sync lancé par
+    launchd sans l'accès au réseau local), la dernière liste lue, gardée dans plex.json."""
+    copie = Path(config.plex_copie)
+    try:
+        films = list(plex_films(config))
+    except ErreurReseau as erreur:
+        if not copie.is_file():
+            print(f"Plex injoignable ({erreur}) et pas de copie : bibliothèque laissée de côté")
+            return []
+        print(f"Plex injoignable ({erreur}) : dernière liste connue ({copie})")
+        return json.loads(copie.read_text(encoding="utf-8"))
+    copie.write_text(json.dumps(films, ensure_ascii=False), encoding="utf-8")
+    return films
 
 
 def cmd_sync(con, config, args):
     avec_trakt = bool(config.trakt_client_id) and not args.sans_trakt
     avec_plex = bool(config.plex_url) and not args.sans_plex
     distant.rapatrier(config, [config.vus, config.notes])
+    try:
+        distant.rapatrier(config, [config.marques_plex])
+    except SystemExit:
+        pass  # pas encore de marquage depuis le site
+    # Un film marqué vu depuis le site l'est aussi dans Plex : ce n'est pas un second visionnage.
+    marques = lire_marques(config.marques_plex)
     vus_avant = Path(config.vus).read_bytes() if Path(config.vus).is_file() else b""
     if not (avec_trakt or avec_plex or Path(config.vus).is_file()):
         raise SystemExit("Aucune source : renseigner Trakt (TRAKT_CLIENT_ID, TRAKT_UTILISATEUR)"
                          f" ou Plex (PLEX_URL, PLEX_JETON) dans .env, ou remplir {config.vus}")
     tmdb = TMDB(con, config, fraicheur_jours=args.fraicheur)
-    plex = list(plex_films(config)) if avec_plex else []
+    plex = lire_bibliotheque_plex(config) if avec_plex else []
     if plex:
         print(f"Plex : {len(plex)} films, dont {sum(p['vu'] for p in plex)} vus")
         # Plex oublie un film vu dès qu'il quitte le serveur : la liste, elle, le garde.
-        notes = noter_visionnages(config.vus, [
-            (p["tmdb"], p["date"][:10], p["titre"]) for p in plex if p["vu"] and p["tmdb"]])
+        notes = noter_visionnages(config.vus, sans_echos([
+            (p["tmdb"], p["date"][:10], p["titre"]) for p in plex if p["vu"] and p["tmdb"]], marques))
         if notes:
             print(f"{notes} films vus sur Plex notés dans {config.vus}")
     if avec_plex and config.plex_depuis:
         compte = list(plex_historique(config, config.plex_depuis))
-        notes = noter_visionnages(config.vus, [
-            (v["tmdb"], v["date"][:10], v["titre"]) for v in compte if v["tmdb"]])
+        notes = noter_visionnages(config.vus, sans_echos([
+            (v["tmdb"], v["date"][:10], v["titre"]) for v in compte if v["tmdb"]], marques))
         print(f"Compte Plex : {len(compte)} films marqués vus depuis le {config.plex_depuis},"
               f" {notes} nouveaux notés dans {config.vus}")
         sans = [v["titre"] for v in compte if not v["tmdb"]]
@@ -54,7 +78,8 @@ def cmd_sync(con, config, args):
         con, config, tmdb,
         visionnages=visionnages,
         notes=list(trakt_notes(config)) if avec_trakt else [],
-        plex=plex, seuil=args.seuil, a_l_affiche=tmdb.a_l_affiche(),
+        plex=plex, seuil=args.seuil, a_l_affiche=tmdb.a_l_affiche(), itunes=itunes.sorties(tmdb),
+        lus_momo=list(momo.lus_dans_momo(config.momo)),
     )
     print(f"{tmdb.appels} appels à TMDB (le reste vient du cache)")
     if ignores:
@@ -64,13 +89,22 @@ def cmd_sync(con, config, args):
 
 
 def cmd_site(con, config, args):
-    pages = site.generer(con, config.site, momo=momo.consacres(config.momo))
+    distant.rapatrier(config, [config.notes])  # notées depuis le site depuis le dernier sync
+    for liste in (config.pas_vus, config.pas_pour_moi):
+        try:
+            distant.rapatrier(config, [liste])
+        except SystemExit:
+            pass  # rien d'écarté encore
+    pages = site.generer(con, config.site, momo=momo.consacres(config.momo), lus=momo.lus_dans_momo(config.momo),
+                         notes=lire_notes(config.notes),
+                         pas_vus=lire_pas_vus(config.pas_vus), refuses=lire_pas_vus(config.pas_pour_moi))
     distant.publier(config, config.site)
     print(f"Site : {pages} pages dans {config.site}/" + (f", publiées sur {config.distant}" if config.distant else ""))
 
 
 def cmd_momo(con, config, args):
-    momo.relier(con, config)
+    momo.relier(con, config, TMDB(con, config))
+    con.commit()  # les recherches TMDB vont au cache
     cmd_site(con, config, args)
 
 
@@ -125,7 +159,7 @@ def cmd_duos(con, config, args):
 
 
 def cmd_a_voir(con, config, args):
-    for l in requetes.a_voir(con, args.n, args.votes):
+    for l in requetes.a_voir(con, args.n, args.votes, notes=lire_notes(config.notes)):
         plex = "  [dans Plex]" if l["dans_plex"] else ""
         print(f"{l['score']:>5}  {l['titre']} ({l['annee']}){plex}\n        " + " · ".join(l["raisons"]))
 

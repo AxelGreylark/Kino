@@ -3,13 +3,22 @@
 from datetime import date
 
 from . import requetes, wikidata, wikipedia
+from .sources import lire_notes
 from .base import POSTES_CLES, ROLES_CLES, vider_catalogue
-from .requetes import GENRES_ECARTES
+from .requetes import GENRES_ECARTES, LONG_METRAGE
 
 # Films à voir qui reçoivent une bande-annonce, en plus des films vus et en salle.
 A_VOIR_AVEC_BANDE_ANNONCE = 300
+# Cinéma indépendant, pour la page Compléter : le mot-clé TMDB « independent film », et les
+# distributeurs A24, NEON, Annapurna, Searchlight (et Fox Searchlight), IFC Films, Magnolia,
+# MUBI, Sony Pictures Classics, Killer Films. Pas Focus Features : trop de films grand public.
+MOT_CLE_INDEPENDANT = "281237"
+DISTRIBUTEURS_INDEPENDANTS = "41077|90733|13184|127929|43|307|1030|204957|58|1422"
+PAGES_INDEPENDANTS = 15  # 20 films par page, les plus votés d'abord
 
-LONG_METRAGE = 60   # minutes
+# Films à voir dont on lit la fiche pour connaître la durée, et écarter les courts métrages.
+A_VOIR_AVEC_DUREE = 500
+BIEN_NOTE = 6.8  # note TMDB au-dessus de laquelle on lit aussi la durée (pépites, découvertes)
 
 
 def _annee(date):
@@ -132,7 +141,8 @@ def choisir_bande_annonce(videos, langue_originale=None):
     return candidates[0]["key"] if candidates else None
 
 
-def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_affiche=(), journal=print):
+def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_affiche=(), itunes=(),
+               lus_momo=(), journal=print):
     """Vide puis remplit le catalogue. Renvoie les titres laissés de côté."""
     ignores = []
     vus = {}      # tmdb_id -> {(date, source)}
@@ -176,6 +186,25 @@ def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_a
             "INSERT OR IGNORE INTO visionnage (film_id, date, source) VALUES (?, ?, ?)",
             [(tmdb_id, date, source) for date, source in dates],
         )
+    # Tout juste sortis sur iTunes : générique complet aussi, pour les relier à mes films.
+    sur_itunes = [(i, lien) for i, lien in itunes if i not in vus]
+    tmdb.precharger([tmdb.demande_film(i) for i, _ in sur_itunes])
+    for tmdb_id, lien in sur_itunes:
+        f = tmdb.film(tmdb_id)
+        if f:
+            _film(con, f, complet=True)
+            _generique(con, f)
+            con.execute("UPDATE film SET itunes = ? WHERE tmdb_id = ?", (lien, tmdb_id))
+
+    # Films recommandés par mes articles de cinéma (Momo) : générique complet aussi.
+    lus = [i for i in lus_momo if i not in vus]
+    tmdb.precharger([tmdb.demande_film(i) for i in lus])
+    for tmdb_id in lus:
+        f = tmdb.film(tmdb_id)
+        if f:
+            _film(con, f, complet=True)
+            _generique(con, f)
+
     # Films en salle : générique complet, pour les relier à mes films.
     en_salle = [i for i in a_l_affiche if i not in vus]
     tmdb.precharger([tmdb.demande_film(i) for i in en_salle])
@@ -261,12 +290,84 @@ def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_a
                         (a["id"], b["id"]),
                     )
 
+    # Cinéma indépendant : ajouté au catalogue s'il n'y est pas, sans générique (non complet).
+    for filtre in ({"with_keywords": MOT_CLE_INDEPENDANT}, {"with_companies": DISTRIBUTEURS_INDEPENDANTS}):
+        demandes = [("/discover/movie", {**filtre, "sort_by": "vote_count.desc", "vote_count.gte": 100,
+                                         "language": config.langue or "fr-FR", "page": page})
+                    for page in range(1, PAGES_INDEPENDANTS + 1)]
+        tmdb.precharger(demandes)
+        for chemin, params in demandes:
+            for f in (tmdb.obtenir(chemin, **params) or {}).get("results") or []:
+                _film(con, f, complet=False)
+                con.execute("UPDATE film SET independant = 1 WHERE tmdb_id = ?", (f["id"],))
+
+    # Films primés en festival : ajoutés au catalogue s'ils n'y sont pas (fiche TMDB, sans générique).
+    primes = wikidata.primes(tmdb, journal=journal)
+    connus = {i for (i,) in con.execute("SELECT tmdb_id FROM film")}
+    tmdb.precharger([tmdb.demande_film(i) for i in primes if i not in connus])
+    for i, prix in primes.items():
+        if i not in connus:
+            f = tmdb.film(i)
+            if not f:
+                continue
+            _film(con, f, complet=False)
+            con.execute("UPDATE film SET duree = ? WHERE tmdb_id = ?", (f.get("runtime"), i))
+        con.execute("UPDATE film SET recompense = ? WHERE tmdb_id = ?", (" · ".join(prix), i))
+    # Sélections en festival : seulement pour les films déjà au catalogue.
+    con.executemany("UPDATE film SET selection = ? WHERE tmdb_id = ?",
+                    [(" · ".join(f), i) for i, f in wikidata.selections(tmdb, journal=journal).items()])
+
+    # Durée des films les mieux reliés : les filmographies ne la donnent pas, et sans elle un
+    # court métrage passerait pour un film à voir. Deux tours, les courts écartés laissant
+    # monter d'autres films.
+    # Films à venir : leur fiche dit s'ils appartiennent à une saga (une suite de franchise passe
+    # après le reste dans « Films à venir »).
+    a_venir = [i for (i,) in con.execute(
+        "SELECT tmdb_id FROM film WHERE date_sortie > ? AND complet = 0", (date.today().isoformat(),))]
+    tmdb.precharger([tmdb.demande_film(i) for i in a_venir])
+    for i in a_venir:
+        f = tmdb.film(i) or {}
+        saga = f.get("belongs_to_collection") or {}
+        con.execute("UPDATE film SET saga_id = ?, saga = ?, duree = COALESCE(duree, ?) WHERE tmdb_id = ?",
+                    (saga.get("id"), saga.get("name"), f.get("runtime"), i))
+
+    # Les films très bien notés aussi : pépites et films hors de mes habitudes en viennent.
+    bien_notes = [i for (i,) in con.execute(
+        "SELECT tmdb_id FROM film WHERE duree IS NULL AND votes >= 100 AND note >= ? AND tmdb_id NOT IN"
+        " (SELECT film_id FROM visionnage)", (BIEN_NOTE,))]
+    for tour in range(2):
+        sans_duree = [f["id"] for f in requetes.a_voir(con, limite=A_VOIR_AVEC_DUREE, notes=lire_notes(config.notes))
+                      if con.execute("SELECT duree IS NULL FROM film WHERE tmdb_id = ?", (f["id"],)).fetchone()[0]]
+        sans_duree += bien_notes if tour == 0 else []
+        sans_duree += [i for i in dans_plex if tour == 0 and con.execute(  # pour « Ce soir »
+            "SELECT duree IS NULL FROM film WHERE tmdb_id = ?", (i,)).fetchone() == (1,)]
+        if tour == 0:  # les films de mes réalisateurs suivis, pour « Leur chef-d'œuvre qui te manque »
+            sans_duree += [i for (i,) in con.execute("""
+                SELECT DISTINCT c.film_id FROM credit c JOIN film f ON f.tmdb_id = c.film_id
+                WHERE c.poste = 'Director' AND f.duree IS NULL AND f.votes >= 200 AND c.personne_id IN (
+                    SELECT c2.personne_id FROM credit c2 JOIN visionnage v ON v.film_id = c2.film_id
+                    WHERE c2.poste = 'Director' GROUP BY c2.personne_id HAVING COUNT(DISTINCT c2.film_id) >= 2)""")]
+        tmdb.precharger([tmdb.demande_film(i) for i in sans_duree])
+        for i in sans_duree:
+            con.execute("UPDATE film SET duree = ? WHERE tmdb_id = ?", ((tmdb.film(i) or {}).get("runtime"), i))
+
+    # Mots-clés TMDB des films vus et des mieux reliés : ils servent au profil de mes goûts
+    # (voir interets.py).
+    avec_mots = [i for (i,) in con.execute("SELECT film_id FROM visionnage")]
+    avec_mots += [f["id"] for f in requetes.a_voir(con, limite=A_VOIR_AVEC_DUREE, notes=lire_notes(config.notes))]
+    avec_mots = list(dict.fromkeys(avec_mots))
+    tmdb.precharger([(f"/movie/{i}/keywords", {}) for i in avec_mots])
+    for i in avec_mots:
+        mots = [m["name"] for m in (tmdb.obtenir(f"/movie/{i}/keywords") or {}).get("keywords") or []]
+        con.execute("UPDATE film SET mots_cles = ? WHERE tmdb_id = ?", ("|".join(mots) or None, i))
+
     # Box-office, budget et notes des critiques, pour les films assez vus (films cultes).
     wikidata.chiffres(con, tmdb, journal=journal)
+    wikidata.allocine(con, tmdb, journal=journal)
 
     # Bandes-annonces en VO : films vus, en salle, et les mieux reliés parmi les films à voir.
     films = [l["tmdb_id"] for l in con.execute("SELECT tmdb_id FROM film WHERE complet = 1")]
-    films += [f["id"] for f in requetes.a_voir(con, limite=A_VOIR_AVEC_BANDE_ANNONCE)]
+    films += [f["id"] for f in requetes.a_voir(con, limite=A_VOIR_AVEC_BANDE_ANNONCE, notes=lire_notes(config.notes))]
     langues = {l["tmdb_id"]: l["langue"] for l in con.execute("SELECT tmdb_id, langue FROM film")}
     tmdb.precharger([tmdb.demande_videos(i, langues.get(i)) for i in films])
     for i in films:

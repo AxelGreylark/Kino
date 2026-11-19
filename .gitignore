@@ -2,6 +2,10 @@
 vus.tsv
 notes.tsv
 momo.json
+marques_plex.tsv
+pas_vus.tsv
+pas_pour_moi.tsv
+plex.json
 site/
 site.nouveau/
 *.sqlite

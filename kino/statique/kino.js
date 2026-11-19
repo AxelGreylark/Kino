@@ -73,7 +73,9 @@ document.querySelectorAll(".marquer button").forEach((bouton) => bouton.addEvent
       }),
     });
     if (!reponse.ok) throw new Error(reponse.status);
-    bloc.innerHTML = '<p class="vu-le">✓ Noté. Le site le montrera vu après le prochain sync.</p>';
+    const plex = (await reponse.json()).plex ? " Marqué vu dans Plex aussi." : " (Plex n'a pas suivi.)";
+    bloc.innerHTML = `<p class="vu-le">Noté.${plex} Ta note ?</p>`;
+    bloc.append(blocEtoiles(bloc.dataset.film, bloc.dataset.titre));  // la note part aussi dans Plex
   } catch (e) {
     boutons.forEach((b) => (b.disabled = false));
     bloc.querySelector(".erreur").hidden = false;
@@ -91,3 +93,274 @@ document.querySelectorAll(".bande-annonce").forEach((bouton) => {
     bouton.replaceWith(cadre);
   });
 });
+
+// Seerr : l'état du film d'abord, puis le bouton pour le demander s'il n'y est pas encore.
+document.querySelectorAll(".seerr").forEach(async (bloc) => {
+  const bouton = bloc.querySelector("button"), etat = bloc.querySelector(".etat");
+  const afficher = (statut) => {
+    bouton.hidden = statut !== "absent";
+    etat.textContent = { "demandé": "Demandé dans Seerr", "disponible": "Disponible : Seerr l'a déjà" }[statut] || "";
+    bloc.hidden = false;
+  };
+  try {
+    const r = await fetch(`/seerr?film=${bloc.dataset.film}`);
+    if (!r.ok) return;  // serveur sans clé Seerr, ou site ouvert sans le serveur
+    afficher((await r.json()).statut);
+  } catch (e) { return; }
+  bouton.addEventListener("click", async () => {
+    bouton.disabled = true;
+    try {
+      const r = await fetch("/seerr", { method: "POST", headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify({ film: Number(bloc.dataset.film) }) });
+      if (!r.ok) throw new Error(r.status);
+      afficher((await r.json()).statut);
+    } catch (e) {
+      bouton.disabled = false;
+      etat.textContent = "Pas demandé : Seerr ne répond pas.";
+    }
+  });
+});
+
+// Une rangée d'étoiles à noter, créée à la volée (fiche juste marquée vue, page Compléter).
+function blocEtoiles(film, titre, note = "") {
+  const zones = Array.from({ length: 10 }, (_, n) =>
+    `<button data-note="${(n + 1) / 2}" aria-label="${(n + 1) / 2} sur 5"></button>`).join("");
+  const bloc = document.createElement("div");
+  bloc.className = "noter";
+  Object.assign(bloc.dataset, { film, titre, note });
+  bloc.innerHTML = `<span class=etoiles><span class=zones>${zones}</span></span> <span class=etat></span>`;
+  initNoter(bloc, false);
+  return bloc;
+}
+
+// Note sur 5 : survol pour prévisualiser, clic pour enregistrer (notes.tsv, puis Plex).
+function initNoter(bloc, relire = true) {
+  const etoiles = bloc.querySelector(".etoiles"), etat = bloc.querySelector(".etat");
+  let note = Number(bloc.dataset.note) || 0;
+  const montrer = (n) => etoiles.style.setProperty("--note", n);
+  const dire = () => { etat.textContent = note ? `${String(note).replace(".", ",")}/5` : "Pas encore noté"; };
+  montrer(note); dire();
+  if (relire) {  // la note a pu changer depuis la génération du site
+    fetch(`/note?film=${bloc.dataset.film}`).then((r) => r.ok ? r.json() : null)
+      .then((j) => { if (j) { note = j.note || 0; montrer(note); dire(); } }).catch(() => {});
+  }
+  bloc.querySelectorAll("button").forEach((zone) => {
+    zone.addEventListener("mouseenter", () => montrer(zone.dataset.note));
+    zone.addEventListener("click", async () => {
+      const voulue = Number(zone.dataset.note);
+      try {
+        const r = await fetch("/note", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ film: Number(bloc.dataset.film), note: voulue, titre: bloc.dataset.titre }) });
+        if (!r.ok) throw new Error(r.status);
+        note = voulue; dire();
+        if (!(await r.json()).plex) etat.textContent += " · Plex n'a pas suivi";
+      } catch (e) {
+        etat.textContent = "Pas enregistrée : le serveur ne répond pas.";
+      }
+      montrer(note);
+    });
+  });
+  etoiles.addEventListener("mouseleave", () => montrer(note));
+}
+// Fiches : une note relue par film. Page À noter : toutes d'un coup, par /vus.
+document.querySelectorAll(".noter:not(.mosaique-note)").forEach((bloc) => initNoter(bloc));
+(async function aNoter() {
+  const blocs = document.querySelectorAll(".mosaique-note");
+  if (!blocs.length) return;
+  let notes = {};
+  try { const r = await fetch("/vus"); if (r.ok) notes = (await r.json()).notes || {}; } catch (e) {}
+  blocs.forEach((bloc) => { bloc.dataset.note = notes[bloc.dataset.film] || ""; initNoter(bloc, false); });
+})();
+
+// Compléter : cocher une affiche = vu, date inconnue ; puis les étoiles apparaissent dessous.
+(async function completer() {
+  const tuiles = document.querySelectorAll(".mosaique .tuile");
+  if (!tuiles.length) return;
+  let deja = { vus: [], notes: {} };
+  try { const r = await fetch("/vus"); if (r.ok) deja = await r.json(); } catch (e) {}
+  const etoiles = (tuile, note) => tuile.append(blocEtoiles(tuile.dataset.film, tuile.dataset.titre, note || ""));
+  const cocher = (tuile, oui, note) => {
+    tuile.classList.toggle("vue", oui);
+    tuile.querySelector(".cocher").setAttribute("aria-pressed", oui);
+    tuile.querySelector(".noter")?.remove();
+    if (oui) etoiles(tuile, note);
+  };
+  tuiles.forEach((tuile) => {
+    const film = Number(tuile.dataset.film);
+    if (deja.vus.includes(film)) cocher(tuile, true, deja.notes[film]);
+    tuile.querySelector(".cocher").addEventListener("click", async (ev) => {
+      const bouton = ev.currentTarget, oui = !tuile.classList.contains("vue");
+      bouton.disabled = true;
+      try {
+        const r = await fetch(oui ? "/vu" : "/pas-vu", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ film, titre: tuile.dataset.titre, date: "" }) });
+        if (!r.ok) throw new Error(r.status);
+        cocher(tuile, oui);
+      } catch (e) {
+        tuile.classList.add("erreur");
+        setTimeout(() => tuile.classList.remove("erreur"), 1500);
+      }
+      bouton.disabled = false;
+    });
+  });
+})();
+
+// Compléter : « aucun des autres » écarte pour de bon les affiches non cochées.
+document.querySelector(".renouveler button")?.addEventListener("click", async (ev) => {
+  const bouton = ev.currentTarget, etat = document.querySelector(".renouveler .etat");
+  const films = [...document.querySelectorAll(".mosaique .tuile:not(.vue)")].map((t) => Number(t.dataset.film));
+  bouton.disabled = true;
+  try {
+    const r = await fetch("/pas-vus", { method: "POST", headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify({ films }) });
+    if (!r.ok) throw new Error(r.status);
+    etat.textContent = `${films.length} films écartés. D'autres seront proposés au prochain sync.`;
+  } catch (e) {
+    bouton.disabled = false;
+    etat.textContent = "Pas enregistré : le serveur ne répond pas.";
+  }
+});
+
+// Schéma « Liens avec tes films », façon graphe local d'Obsidian : simulation de forces
+// (répulsion entre nœuds, ressorts sur les liens, gravité vers le centre), nœuds déplaçables,
+// voisins mis en avant au survol, clic pour ouvrir la fiche.
+(function grapheLocal() {
+  const bloc = document.querySelector(".graphe");
+  const source = document.querySelector(".graphe-donnees");
+  if (!bloc || !source) return;
+  const { noeuds, liens } = JSON.parse(source.textContent);
+  const svg = bloc.querySelector("svg"), ns = "http://www.w3.org/2000/svg";
+  const L = bloc.clientWidth || 700, H = Math.max(360, Math.min(560, 160 + noeuds.length * 9));
+  svg.setAttribute("viewBox", `0 0 ${L} ${H}`);
+  svg.style.height = `${H}px`;
+  const parId = Object.fromEntries(noeuds.map((n, k) => {
+    const angle = (k / noeuds.length) * 2 * Math.PI, r = n.type === "centre" ? 0 : n.type === "personne" ? 90 : 180;
+    Object.assign(n, { x: L / 2 + r * Math.cos(angle), y: H / 2 + r * Math.sin(angle), vx: 0, vy: 0 });
+    return [n.id, n];
+  }));
+  const voisins = Object.fromEntries(noeuds.map((n) => [n.id, new Set([n.id])]));
+  liens.forEach((l) => { voisins[l.de].add(l.a); voisins[l.a].add(l.de); });
+  const el = (nom, attrs, parent) => {
+    const e = document.createElementNS(ns, nom);
+    Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, v));
+    parent.append(e);
+    return e;
+  };
+  const traits = liens.map((l) => el("line", { class: "g-lien" }, svg));
+  const groupes = noeuds.map((n) => {
+    const g = el("g", { class: `g-noeud g-${n.type}` }, svg);
+    const rayon = n.type === "centre" ? 11 : n.type === "personne" ? 7 : 5 + (n.note || 0);
+    el("circle", { r: rayon }, g);
+    const t = el("text", { y: rayon + 13 }, g);
+    t.textContent = n.nom + (n.note ? ` · ${String(n.note).replace(".", ",")}/5` : "");
+    n.largeur = t.getComputedTextLength() || n.nom.length * 6;
+    const titre = el("title", {}, g);
+    const poste = liens.find((l) => l.de === n.id && l.poste)?.poste;
+    titre.textContent = poste ? `${n.nom} — ${poste} sur ce film` : n.nom;
+    return g;
+  });
+  let chaleur = 1, saisi = null;
+  function pas() {
+    for (const a of noeuds) {
+      for (const b of noeuds) {
+        if (a === b) continue;
+        const dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy + 0.01;
+        const f = 9000 / d2;
+        a.vx += dx * f / Math.sqrt(d2); a.vy += dy * f / Math.sqrt(d2);
+      }
+      a.vx += (L / 2 - a.x) * 0.002; a.vy += (H / 2 - a.y) * 0.005;
+    }
+    // Les noms : deux étiquettes qui se chevauchent s'écartent, sur l'axe où elles se recouvrent le moins.
+    for (let i = 0; i < noeuds.length; i++) {
+      for (let j = i + 1; j < noeuds.length; j++) {
+        const a = noeuds[i], b = noeuds[j];
+        const ox = (a.largeur + b.largeur) / 2 + 8 - Math.abs(a.x - b.x), oy = 30 - Math.abs(a.y - b.y);
+        if (ox <= 0 || oy <= 0) continue;
+        if (oy < ox) { const s = Math.sign(a.y - b.y) || 1; a.vy += s * oy * 0.2; b.vy -= s * oy * 0.2; }
+        else { const s = Math.sign(a.x - b.x) || 1; a.vx += s * ox * 0.2; b.vx -= s * ox * 0.2; }
+      }
+    }
+    for (const l of liens) {
+      const a = parId[l.de], b = parId[l.a];
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+      const voulu = b.type === "centre" ? 150 : 95, f = (d - voulu) * 0.03;
+      a.vx += dx / d * f; a.vy += dy / d * f; b.vx -= dx / d * f; b.vy -= dy / d * f;
+    }
+    for (const n of noeuds) {
+      if (n === saisi) { n.vx = n.vy = 0; continue; }
+      if (n.type === "centre" && !saisi) { n.x += (L / 2 - n.x) * 0.1; n.y += (H / 2 - n.y) * 0.1; }
+      n.x = Math.max(20, Math.min(L - 20, n.x + n.vx * chaleur));
+      n.y = Math.max(20, Math.min(H - 28, n.y + n.vy * chaleur));
+      n.vx *= 0.55; n.vy *= 0.55;
+    }
+  }
+  function dessiner() {
+    liens.forEach((l, k) => {
+      const a = parId[l.de], b = parId[l.a];
+      traits[k].setAttribute("x1", a.x); traits[k].setAttribute("y1", a.y);
+      traits[k].setAttribute("x2", b.x); traits[k].setAttribute("y2", b.y);
+    });
+    noeuds.forEach((n, k) => groupes[k].setAttribute("transform", `translate(${n.x},${n.y})`));
+  }
+  function animer() {
+    pas(); dessiner();
+    chaleur *= 0.985;
+    if (chaleur > 0.02 || saisi) requestAnimationFrame(animer);
+  }
+  for (let k = 0; k < 250; k++) pas();  // placement de départ sans clignotement
+  dessiner();
+  requestAnimationFrame(animer);
+  const point = (ev) => {
+    const r = svg.getBoundingClientRect();
+    return { x: (ev.clientX - r.left) * L / r.width, y: (ev.clientY - r.top) * H / r.height };
+  };
+  noeuds.forEach((n, k) => {
+    const g = groupes[k];
+    let bouge = false;
+    g.addEventListener("pointerenter", () => {
+      svg.classList.add("survol");
+      groupes.forEach((h, j) => h.classList.toggle("proche", voisins[n.id].has(noeuds[j].id)));
+      traits.forEach((t, j) => t.classList.toggle("proche", liens[j].de === n.id || liens[j].a === n.id));
+    });
+    g.addEventListener("pointerleave", () => svg.classList.remove("survol"));
+    g.addEventListener("pointerdown", (ev) => {
+      saisi = n; bouge = false; g.setPointerCapture(ev.pointerId);
+      chaleur = Math.max(chaleur, 0.5); requestAnimationFrame(animer);
+    });
+    g.addEventListener("pointermove", (ev) => {
+      if (saisi !== n) return;
+      const p = point(ev); n.x = p.x; n.y = p.y; bouge = true;
+    });
+    g.addEventListener("pointerup", () => {
+      saisi = null;
+      if (!bouge && n.url && n.type !== "centre") location.href = n.url;
+    });
+  });
+})();
+
+// « Pas pour moi » : sur une carte, le film disparaît ; sur la fiche, le bouton bascule.
+async function ecarter(film, annuler = false) {
+  const r = await fetch("/pas-pour-moi", { method: "POST", headers: { "Content-Type": "application/json" },
+                                           body: JSON.stringify({ film, annuler }) });
+  if (!r.ok) throw new Error(r.status);
+}
+document.querySelectorAll(".carte .pas-pour-moi").forEach((bouton) => bouton.addEventListener("click", async () => {
+  const carte = bouton.closest(".carte");
+  try { await ecarter(Number(bouton.dataset.film)); carte.classList.add("ecartee"); setTimeout(() => carte.remove(), 300); }
+  catch (e) { bouton.textContent = "!"; }
+}));
+document.querySelectorAll(".pas-pour-moi-fiche").forEach((bouton) => bouton.addEventListener("click", async () => {
+  const annuler = bouton.dataset.ecarte === "oui";
+  try {
+    await ecarter(Number(bouton.dataset.film), annuler);
+    bouton.dataset.ecarte = annuler ? "" : "oui";
+    bouton.textContent = annuler ? "Pas pour moi" : "Écarté de tes recommandations · annuler";
+  } catch (e) { bouton.textContent = "Pas enregistré : le serveur ne répond pas."; }
+}));
+// Écartés depuis la génération du site : cachés sans attendre le sync.
+fetch("/vus").then((r) => (r.ok ? r.json() : null)).then((j) => {
+  const ecartes = new Set((j && j.ecartes) || []);
+  document.querySelectorAll(".carte .pas-pour-moi").forEach((b) => {
+    if (ecartes.has(Number(b.dataset.film))) b.closest(".carte").remove();
+  });
+}).catch(() => {});

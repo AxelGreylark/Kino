@@ -93,6 +93,15 @@ Brouillon de l'interface, avant l'app SwiftUI : un site statique régénéré à
 - **Marquer vu** depuis la fiche d'un film pas encore vu (aujourd'hui, ou date
   inconnue) : la ligne s'ajoute à `vus.tsv` sur la mediabox, et le site la
   montre au prochain `sync`.
+- **Compléter** : une mosaïque de films probablement vus (à tour de rôle connus,
+  français, indépendants ; Palmes et Lions d'or en avant, franchises et blockbusters
+  en arrière) à cocher « vu, date inconnue » puis noter ; « aucun des autres » les
+  écarte pour de bon (`pas_vus.tsv`).
+- **À noter** : les films vus sans note, à noter d'un toucher. Les notes
+  (`notes.tsv`, jamais dans la base) partent aussi dans Plex et pèsent dans les liens :
+  un film noté 5/5 compte 1,5, 1/5 compte 0,25, sans note 1.
+- **Tout juste disponible** : les sorties récentes des classements iTunes France
+  reliées à tes films.
 - **Dans Momo** : sur la fiche d'un film ou d'une personne, les articles de la
   bibliothèque Momo qui lui sont consacrés, ouverts dans l'app par un lien `feuillet://`.
 
@@ -104,6 +113,12 @@ de Dis Momo (`MOMO_INDEX`, `~/momo-rag/index.sqlite` par défaut) propose :
 - pour les personnes, ceux qui citent en entier le nom de quelqu'un qui revient dans
   au moins deux films vus à la réalisation, au scénario, à l'image, au montage, à la
   musique, aux costumes ou à la production (pas les interprètes).
+
+Ensuite, il trie toute la bibliothèque : cinéma ou pas (l'adresse suffit pour les
+rubriques cinéma du Monde et du NYT, Gemma lit titre et résumé des autres), puis relève
+dans les articles de cinéma les films qu'ils recommandent ou analysent favorablement,
+retrouvés sur TMDB par titre et année. Ils forment la rubrique **Lu dans Momo** de
+l'accueil, et la fiche du film cite l'article.
 
 Le modèle local (`MOMO_MODELE`, `gemma4:26b-mlx` par défaut) lit chaque article
 avec la liste de ce qu'il pourrait traiter (pour un film, aussi les autres volets
@@ -122,7 +137,19 @@ sert les pages et note les films marqués vus ; l'installer une fois :
     ssh root@mediabox 'systemctl daemon-reload && systemctl enable --now kino \
       && tailscale serve --bg --http=8099 http://127.0.0.1:8098'
 
-soit http://mediabox:8099. Chaque publication le redémarre.
+soit http://mediabox:8099. Chaque publication le redémarre. Dans `/opt/kino/.env` :
+`SEERR_CLE` (boutons Seerr) et `PLEX_JETON` (films marqués vus et notés aussi dans Plex).
+
+Sur le Mac, `mac/fr.anthony.kino-sync.plist` lance `sync` toutes les heures :
+
+    cp mac/fr.anthony.kino-sync.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/fr.anthony.kino-sync.plist
+
+(journal : `~/Library/Logs/kino-sync.log`). Lancé par launchd, Python n'a pas forcément
+l'accès au réseau local que macOS accorde au Terminal : si le NAS ne répond pas, `sync`
+reprend la dernière liste de la bibliothèque Plex (`plex.json`, personnel) et fait le reste.
+Pour qu'il lise vraiment Plex, autoriser Python dans Réglages Système → Confidentialité et
+sécurité → Réseau local.
 
 ## Comment ça marche
 

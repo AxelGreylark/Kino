@@ -19,11 +19,17 @@ class Config:
     base: str = "kino.sqlite"
     vus: str = "vus.tsv"
     notes: str = "notes.tsv"
+    marques_plex: str = "marques_plex.tsv"
+    pas_vus: str = "pas_vus.tsv"
+    pas_pour_moi: str = "pas_pour_moi.tsv"
+    plex_copie: str = "plex.json"
     site: str = "site"
     distant: str = ""
     momo: str = "momo.json"
     momo_index: str = ""
     momo_modele: str = "gemma4:26b-mlx"
+    seerr_url: str = "http://127.0.0.1:5055"
+    seerr_cle: str = ""
 
 
 def lire_env(chemin):
@@ -56,9 +62,15 @@ def charger(env=None, fichier=".env"):
         base=v.get("KINO_BASE", "") or "kino.sqlite",
         vus=v.get("KINO_VUS", "") or "vus.tsv",
         notes=v.get("KINO_NOTES", "") or "notes.tsv",
+        marques_plex=v.get("KINO_MARQUES_PLEX", "") or "marques_plex.tsv",
+        pas_vus=v.get("KINO_PAS_VUS", "") or "pas_vus.tsv",
+        pas_pour_moi=v.get("KINO_PAS_POUR_MOI", "") or "pas_pour_moi.tsv",
+        plex_copie=v.get("KINO_PLEX_COPIE", "") or "plex.json",
         site=v.get("KINO_SITE", "") or "site",
         distant=v.get("KINO_DISTANT", "").rstrip("/"),
         momo=v.get("KINO_MOMO", "") or "momo.json",
         momo_index=v.get("MOMO_INDEX", "") or str(Path.home() / "momo-rag" / "index.sqlite"),
         momo_modele=v.get("MOMO_MODELE", "") or "gemma4:26b-mlx",
+        seerr_url=(v.get("SEERR_URL", "") or "http://127.0.0.1:5055").rstrip("/"),
+        seerr_cle=v.get("SEERR_CLE", ""),
     )

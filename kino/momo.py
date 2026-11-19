@@ -11,6 +11,7 @@ Les avis sont gardés dans momo.json (personnel, hors catalogue) : un article n'
 que si sa liste de candidats change."""
 
 import json
+import unicodedata
 import re
 import sqlite3
 import time
@@ -159,6 +160,143 @@ def juger(texte, modele):
     return [a["id"] for a in avis if isinstance(a, dict) and a.get("niveau") == "consacré"]
 
 
+def _demander(texte, modele, longueur=1500):
+    """La réponse JSON du modèle, ou None si elle est illisible."""
+    requete = urllib.request.Request(OLLAMA + "/api/generate", json.dumps({
+        "model": modele, "prompt": texte, "think": False, "stream": False,
+        "options": {"temperature": 0, "num_ctx": 8192, "num_predict": longueur},
+    }).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(requete, timeout=300) as r:
+        sortie = json.load(r)["response"]
+    try:
+        return json.loads(re.search(r"\{.*\}", sortie, re.S).group(0))
+    except (AttributeError, ValueError):
+        return None
+
+
+# Tri « cinéma ou pas » : l'adresse suffit pour les rubriques cinéma des journaux, Gemma lit le
+# titre et le résumé des autres articles.
+RUBRIQUES_CINEMA = re.compile(r"lemonde\.fr/cinema/|nytimes\.com/\d{4}/\d\d/\d\d/movies/")
+
+CONSIGNE_CINEMA = """Article : « {titre} » ({site}).
+Résumé : {resume}
+
+Cet article parle-t-il de cinéma (un film, un cinéaste, un acteur ou une actrice de cinéma, un festival
+de cinéma, l'industrie du cinéma) ? Les séries télé, la musique, les livres, le théâtre, les arts
+plastiques ne comptent pas, sauf si l'article porte surtout sur un film.
+Réponds en JSON seulement : {{"cinema": true|false, "raison": "quelques mots"}}"""
+
+CONSIGNE_RECOMMANDES = """Voici un article de presse sur le cinéma.
+
+TITRE : « {titre} » ({site})
+TEXTE :
+{texte}
+
+Relève les films (longs métrages de cinéma, pas les séries) que cet article RECOMMANDE ou ANALYSE
+FAVORABLEMENT : le film critiqué positivement, les films que l'auteur conseille, admire ou présente
+comme importants. Ne relève pas un film seulement cité en passant, ni un film critiqué négativement.
+Pour chacun : son titre tel qu'écrit dans l'article, son année si elle est donnée ou évidente, son
+réalisateur s'il est nommé, et une courte phrase de l'article (moins de 25 mots) qui montre l'avis.
+Réponds en JSON seulement : {{"films": [{{"titre": "...", "annee": 2024, "realisateur": "...", "phrase": "..."}}]}}
+Liste vide si aucun."""
+
+
+def _normaliser(titre):
+    """« L.A. Confidential » et « LA Confidential » se valent : sans accents, ponctuation ni casse."""
+    titre = unicodedata.normalize("NFD", (titre or "").casefold())
+    return re.sub(r"[^a-z0-9]", "", "".join(c for c in titre if unicodedata.category(c) != "Mn"))
+
+
+def _retrouver(tmdb, titre, annee):
+    """Identifiant TMDB d'un film cité par son titre (et son année), ou None en cas de doute :
+    le titre (français ou original) doit correspondre, ponctuation à part ; l'année (à un an près)
+    départage les homonymes, puis la notoriété, à condition qu'elle tranche nettement."""
+    if not tmdb or not titre:
+        return None
+    resultats = (tmdb.obtenir("/search/movie", query=titre, language=tmdb.config.langue) or {}).get("results") or []
+    cherche = _normaliser(titre)
+    memes = [f for f in resultats if cherche and cherche in (_normaliser(f.get("title")), _normaliser(f.get("original_title")))]
+    if not memes:
+        return None
+    # L'année donnée par le modèle est une estimation : elle départage, sans exclure un titre
+    # sans concurrent (seul de ce nom, ou de loin le plus connu).
+    if isinstance(annee, int):
+        proches = [f for f in memes if abs(int((f.get("release_date") or "0")[:4] or 0) - annee) <= 1]
+        if proches:
+            memes = proches
+    memes.sort(key=lambda f: -(f.get("vote_count") or 0))
+    if len(memes) > 1 and (memes[1].get("vote_count") or 0) * 5 > (memes[0].get("vote_count") or 0):
+        return None  # deux homonymes de notoriété voisine : on ne devine pas
+    return memes[0]["id"]
+
+
+def rapprocher(chemin, tmdb):
+    """Refait le rapprochement TMDB des films relevés, sans relire les articles."""
+    chemin = Path(chemin)
+    avis = json.loads(chemin.read_text(encoding="utf-8"))
+    for v in avis.get("lus", {}).values():
+        for f in v["films"]:
+            f["film"] = _retrouver(tmdb, f.get("titre"), f.get("annee"))
+    chemin.write_text(json.dumps(avis, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def lire_le_cinema(index, resumes, avis, modele, tmdb, enregistrer):
+    """Trie les articles (cinéma ou pas), puis relève dans les articles de cinéma les films qu'ils
+    recommandent, retrouvés sur TMDB. Ne relit que les articles nouveaux."""
+    metas = {str(json.loads(m)["id"]): json.loads(m) for (m,) in index.execute("SELECT meta FROM cards")}
+    tri = avis.setdefault("cinema", {})
+    a_trier = [a for a in metas if a not in tri]
+    print(f"Momo, tri cinéma : {len(metas)} articles, {len(a_trier)} à trier")
+    for n, a in enumerate(a_trier, 1):
+        meta = metas[a]
+        if RUBRIQUES_CINEMA.search(meta.get("url") or ""):
+            tri[a] = True
+        else:
+            reponse = _demander(CONSIGNE_CINEMA.format(titre=meta.get("title"), site=meta.get("site"),
+                                                       resume=(resumes.get(a) or "")[:700]), modele, 200)
+            if reponse is None:
+                continue
+            tri[a] = bool(reponse.get("cinema"))
+        if n % 25 == 0 or n == len(a_trier):
+            print(f"  {n}/{len(a_trier)} triés, {sum(tri.values())} de cinéma")
+            enregistrer()
+    textes = {}
+    for meta, texte in index.execute("SELECT meta, text FROM chunks ORDER BY rowid"):
+        a = str(json.loads(meta)["id"])
+        if tri.get(a):
+            textes[a] = textes.get(a, "") + "\n" + texte.split("\n", 1)[-1]  # sans la ligne [titre · site]
+    lus = avis.setdefault("lus", {})
+    a_lire = [a for a in metas if tri.get(a) and a not in lus]
+    print(f"Momo, films recommandés : {sum(tri.values())} articles de cinéma, {len(a_lire)} à lire")
+    for n, a in enumerate(a_lire, 1):
+        meta = metas[a]
+        reponse = _demander(CONSIGNE_RECOMMANDES.format(titre=meta.get("title"), site=meta.get("site"),
+                                                        texte=textes.get(a, "")[:9000]), modele)
+        if reponse is None or not isinstance(reponse.get("films"), list):
+            print(f"  {n}/{len(a_lire)} réponse illisible : {meta.get('title')}")
+            continue
+        films = [{"film": _retrouver(tmdb, f.get("titre"), f.get("annee")), "titre": f.get("titre"),
+                  "annee": f.get("annee"), "phrase": f.get("phrase")}
+                 for f in reponse["films"] if isinstance(f, dict) and f.get("titre")]
+        lus[a] = {"titre": meta.get("title"), "site": meta.get("site"), "date": meta.get("saved"), "films": films}
+        print(f"  {n}/{len(a_lire)} " + (", ".join(f["titre"] + ("" if f["film"] else " (?)") for f in films) or "—")
+              + f" ← {meta.get('title')}")
+        enregistrer()
+
+
+def lus_dans_momo(chemin):
+    """{film: [{id, titre, site, date, phrase}]} : les films que mes articles de cinéma recommandent."""
+    chemin = Path(chemin)
+    avis = json.loads(chemin.read_text(encoding="utf-8")) if chemin.is_file() else {}
+    par = {}
+    for a, v in avis.get("lus", {}).items():
+        for f in v["films"]:
+            if f.get("film"):
+                par.setdefault(f["film"], []).append({"id": a, "titre": v["titre"], "site": v["site"],
+                                                      "date": v.get("date"), "phrase": f.get("phrase")})
+    return par
+
+
 def _lire(nom, articles, decrire, connus, resumes, modele, enregistrer):
     """Garde les avis encore valables de `connus`, fait lire les autres articles ; renvoie les avis."""
     gardes = {a: v for a, v in connus.items() if a in articles and v["candidats"] == articles[a][2]}
@@ -179,7 +317,7 @@ def _lire(nom, articles, decrire, connus, resumes, modele, enregistrer):
     return gardes
 
 
-def relier(con, config):
+def relier(con, config, tmdb=None):
     """Met à jour momo.json : juge les articles nouveaux ou dont les candidats ont changé."""
     if not Path(config.momo_index).is_file():
         raise SystemExit(f"Index Momo introuvable : {config.momo_index} (MOMO_INDEX dans .env)")
@@ -189,7 +327,8 @@ def relier(con, config):
     connus = json.loads(chemin.read_text(encoding="utf-8")) if chemin.is_file() else {}
     if connus.get("modele") != config.momo_modele:
         connus = {}
-    avis = {"modele": config.momo_modele, "films": connus.get("films", {}), "personnes": connus.get("personnes", {})}
+    avis = {"modele": config.momo_modele, "films": connus.get("films", {}), "personnes": connus.get("personnes", {}),
+            "cinema": connus.get("cinema", {}), "lus": connus.get("lus", {})}
 
     def enregistrer(genre):
         def ecrire(gardes):
@@ -205,6 +344,10 @@ def relier(con, config):
     ecrire = enregistrer("personnes")
     ecrire(_lire("personnes", articles, lambda *a: consigne_personnes(*a, fiches), avis["personnes"], resumes,
                  config.momo_modele, ecrire))
+    lire_le_cinema(index, resumes, avis, config.momo_modele, tmdb,
+                   lambda: chemin.write_text(json.dumps(avis, ensure_ascii=False, indent=1), encoding="utf-8"))
+    chemin.write_text(json.dumps(avis, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"Momo : {len(lus_dans_momo(chemin))} films recommandés par tes articles de cinéma")
     films, personnes = consacres(chemin)
     print(f"Momo : {sum(map(len, films.values()))} articles sur {len(films)} films,"
           f" {sum(map(len, personnes.values()))} sur {len(personnes)} personnes")

@@ -1,0 +1,381 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-19T11:25:39+00:00",
+  "title": "Design System: Kino",
+  "extensions": {
+    "colorMeta": {
+      "papier": {
+        "role": "neutral",
+        "displayName": "Papier photo",
+        "canonical": "#f4f4f1",
+        "tonalRamp": [
+          "oklch(15% 0.003 100)",
+          "oklch(25% 0.004 100)",
+          "oklch(35% 0.004 100)",
+          "oklch(48% 0.005 100)",
+          "oklch(60% 0.006 100)",
+          "oklch(72% 0.005 100)",
+          "oklch(84% 0.004 100)",
+          "oklch(95% 0.003 100)"
+        ],
+        "dark": "Sombre : #1f1f1d"
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Blanc de tirage",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15% 0.003 100)",
+          "oklch(25% 0.004 100)",
+          "oklch(35% 0.004 100)",
+          "oklch(48% 0.005 100)",
+          "oklch(60% 0.006 100)",
+          "oklch(72% 0.005 100)",
+          "oklch(84% 0.004 100)",
+          "oklch(95% 0.003 100)"
+        ],
+        "dark": "Sombre : #272725"
+      },
+      "encre": {
+        "role": "neutral",
+        "displayName": "Encre",
+        "canonical": "#121212",
+        "tonalRamp": [
+          "oklch(15% 0.003 100)",
+          "oklch(25% 0.004 100)",
+          "oklch(35% 0.004 100)",
+          "oklch(48% 0.005 100)",
+          "oklch(60% 0.006 100)",
+          "oklch(72% 0.005 100)",
+          "oklch(84% 0.004 100)",
+          "oklch(95% 0.003 100)"
+        ],
+        "dark": "Sombre : #ececea"
+      },
+      "discret": {
+        "role": "neutral",
+        "displayName": "Gris légende",
+        "canonical": "#575752",
+        "tonalRamp": [
+          "oklch(15% 0.003 105)",
+          "oklch(25% 0.004 105)",
+          "oklch(35% 0.004 105)",
+          "oklch(48% 0.005 105)",
+          "oklch(60% 0.006 105)",
+          "oklch(72% 0.005 105)",
+          "oklch(84% 0.004 105)",
+          "oklch(95% 0.003 105)"
+        ],
+        "dark": "Sombre : #a8a8a2"
+      },
+      "trait": {
+        "role": "neutral",
+        "displayName": "Filet",
+        "canonical": "#d9d9d3",
+        "tonalRamp": [
+          "oklch(15% 0.003 105)",
+          "oklch(25% 0.004 105)",
+          "oklch(35% 0.004 105)",
+          "oklch(48% 0.005 105)",
+          "oklch(60% 0.006 105)",
+          "oklch(72% 0.005 105)",
+          "oklch(84% 0.004 105)",
+          "oklch(95% 0.003 105)"
+        ],
+        "dark": "Sombre : #3a3a36"
+      },
+      "vu": {
+        "role": "neutral",
+        "displayName": "Gris vu",
+        "canonical": "#3d3d39",
+        "tonalRamp": [
+          "oklch(15% 0.003 105)",
+          "oklch(25% 0.004 105)",
+          "oklch(35% 0.004 105)",
+          "oklch(48% 0.005 105)",
+          "oklch(60% 0.006 105)",
+          "oklch(72% 0.005 105)",
+          "oklch(84% 0.004 105)",
+          "oklch(95% 0.003 105)"
+        ],
+        "dark": "Sombre : #cfcfca"
+      },
+      "film": {
+        "role": "neutral",
+        "displayName": "Noir film",
+        "canonical": "#0e0e0d",
+        "tonalRamp": [
+          "oklch(15% 0.003 100)",
+          "oklch(25% 0.004 100)",
+          "oklch(35% 0.004 100)",
+          "oklch(48% 0.005 100)",
+          "oklch(60% 0.006 100)",
+          "oklch(72% 0.005 100)",
+          "oklch(84% 0.004 100)",
+          "oklch(95% 0.003 100)"
+        ],
+        "dark": "Sombre : #050505"
+      },
+      "sur-film": {
+        "role": "neutral",
+        "displayName": "Blanc sur film",
+        "canonical": "#ecece8",
+        "tonalRamp": [
+          "oklch(15% 0.003 100)",
+          "oklch(25% 0.004 100)",
+          "oklch(35% 0.004 100)",
+          "oklch(48% 0.005 100)",
+          "oklch(60% 0.006 100)",
+          "oklch(72% 0.005 100)",
+          "oklch(84% 0.004 100)",
+          "oklch(95% 0.003 100)"
+        ],
+        "dark": "Identique en sombre"
+      },
+      "film-doux": {
+        "role": "neutral",
+        "displayName": "Film doux",
+        "canonical": "#262624",
+        "tonalRamp": [
+          "oklch(15% 0.003 100)",
+          "oklch(25% 0.004 100)",
+          "oklch(35% 0.004 100)",
+          "oklch(48% 0.005 100)",
+          "oklch(60% 0.006 100)",
+          "oklch(72% 0.005 100)",
+          "oklch(84% 0.004 100)",
+          "oklch(95% 0.003 100)"
+        ],
+        "dark": "Sombre : #222220"
+      },
+      "crayon-rouge": {
+        "role": "primary",
+        "displayName": "Rouge crayon gras",
+        "canonical": "#e3312d",
+        "tonalRamp": [
+          "oklch(15% 0.103 28)",
+          "oklch(25% 0.13 28)",
+          "oklch(35% 0.157 28)",
+          "oklch(48% 0.191 28)",
+          "oklch(60% 0.197 28)",
+          "oklch(72% 0.165 28)",
+          "oklch(84% 0.132 28)",
+          "oklch(95% 0.103 28)"
+        ],
+        "dark": "Sombre : #ff5a4a"
+      },
+      "bord-orange": {
+        "role": "secondary",
+        "displayName": "Orange bord de pellicule",
+        "canonical": "#e8902f",
+        "tonalRamp": [
+          "oklch(15% 0.074 62)",
+          "oklch(25% 0.093 62)",
+          "oklch(35% 0.112 62)",
+          "oklch(48% 0.137 62)",
+          "oklch(60% 0.14 62)",
+          "oklch(72% 0.118 62)",
+          "oklch(84% 0.095 62)",
+          "oklch(95% 0.074 62)"
+        ],
+        "dark": "Identique en sombre"
+      },
+      "etoile": {
+        "role": "tertiary",
+        "displayName": "Or étoile",
+        "canonical": "#e0a526",
+        "tonalRamp": [
+          "oklch(15% 0.074 80)",
+          "oklch(25% 0.093 80)",
+          "oklch(35% 0.112 80)",
+          "oklch(48% 0.137 80)",
+          "oklch(60% 0.14 80)",
+          "oklch(72% 0.118 80)",
+          "oklch(84% 0.095 80)",
+          "oklch(95% 0.074 80)"
+        ],
+        "dark": "Identique en sombre"
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Titre de fiche film ou personne ; 40px sous 700px."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Grands groupes de l'accueil, sous un filet d'encre."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Titres de rubrique (40px pour « Ce soir », 24px en compact, 26px en section de fiche)."
+      },
+      "title-carte": {
+        "displayName": "Titre de carte",
+        "purpose": "Titre du film sous l'affiche ; 15px en compact."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Synopsis (65ch) et biographies (70ch)."
+      },
+      "body-sm": {
+        "displayName": "Body small",
+        "purpose": "Générique court, boutons, états, sous-titres."
+      },
+      "label-bord": {
+        "displayName": "Label bord",
+        "purpose": "Numéros de vue et durées en orange bord ; 10px dans le cadre des tirages, 12px dans la bande."
+      }
+    },
+    "shadows": [
+      {
+        "name": "liste-flottante",
+        "value": "0 8px 24px var(--ombre)",
+        "purpose": "Résultats de recherche ; --ombre rgba(0,0,0,.12) clair, .4 sombre."
+      },
+      {
+        "name": "portrait",
+        "value": "0 4px 14px var(--ombre)",
+        "purpose": "Sous les portraits ovales des personnes."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-sortie",
+        "value": "cubic-bezier(.16, 1, .3, 1)",
+        "purpose": "Tracé de la boucle au crayon (1,1s, délai 0,3s) et pâlissement des affiches (0,2s)."
+      },
+      {
+        "name": "ecarter",
+        "value": "opacity .3s, transform .3s (scale .95)",
+        "purpose": "Disparition d'une carte écartée."
+      },
+      {
+        "name": "mouvement-reduit",
+        "value": "animation: none",
+        "purpose": "La boucle apparaît déjà tracée si prefers-reduced-motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "telephone",
+        "value": "700px"
+      },
+      {
+        "name": "apropos",
+        "value": "640px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Bouton",
+      "kind": "button",
+      "refersTo": "bouton",
+      "description": "Contrôle carré à bord d'encre (marquer vu, Seerr, renouveler) ; s'encre au survol.",
+      "html": "<button class=\"ds-bouton\">Marquer vu</button>",
+      "css": ":host{--fond:#f4f4f1;--surface:#fff;--texte:#121212;--discret:#575752;--trait:#d9d9d3;--accent:#e3312d;--film:#0e0e0d;--sur-film:#ecece8;--film-doux:#262624;--bord:#e8902f;--titres:'Archivo','Arial Narrow',sans-serif;font:16px/1.5 -apple-system,BlinkMacSystemFont,'Helvetica Neue',sans-serif;color:var(--texte)}.ds-bouton{font:inherit;font-size:14px;padding:6px 12px;border-radius:3px;border:1px solid var(--texte);background:transparent;color:var(--texte);cursor:pointer}.ds-bouton:hover{background:var(--texte);color:var(--fond)}.ds-bouton:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.ds-bouton:disabled{opacity:.5}"
+    },
+    {
+      "name": "Pas pour moi",
+      "kind": "button",
+      "refersTo": "pas-pour-moi",
+      "description": "Écarter un film : croix SVG au crayon dans un bouton carré 28px.",
+      "html": "<button class=\"ds-ecarter\" aria-label=\"Pas pour moi\"><svg viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" aria-hidden=\"true\"><path d=\"M3.5 3.5 12.5 12.5M12.5 3.5 3.5 12.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"/></svg></button>",
+      "css": ":host{--fond:#f4f4f1;--surface:#fff;--texte:#121212;--discret:#575752;--trait:#d9d9d3;--accent:#e3312d;--film:#0e0e0d;--sur-film:#ecece8;--film-doux:#262624;--bord:#e8902f;--titres:'Archivo','Arial Narrow',sans-serif;font:16px/1.5 -apple-system,BlinkMacSystemFont,'Helvetica Neue',sans-serif;color:var(--texte)}.ds-ecarter{display:grid;place-items:center;width:28px;height:28px;padding:0;border-radius:2px;border:1px solid var(--texte);background:var(--surface);color:var(--texte);cursor:pointer}.ds-ecarter:hover{background:var(--accent);border-color:var(--accent);color:#fff}.ds-ecarter:focus-visible{outline:2px solid var(--accent);outline-offset:2px}"
+    },
+    {
+      "name": "Onglet du sommaire",
+      "kind": "chip",
+      "refersTo": "onglet-sommaire",
+      "description": "Saut vers une rubrique de l'accueil.",
+      "html": "<a class=\"ds-onglet\" href=\"#\">Ce soir</a>",
+      "css": ":host{--fond:#f4f4f1;--surface:#fff;--texte:#121212;--discret:#575752;--trait:#d9d9d3;--accent:#e3312d;--film:#0e0e0d;--sur-film:#ecece8;--film-doux:#262624;--bord:#e8902f;--titres:'Archivo','Arial Narrow',sans-serif;font:16px/1.5 -apple-system,BlinkMacSystemFont,'Helvetica Neue',sans-serif;color:var(--texte)}.ds-onglet{display:inline-block;padding:5px 10px 4px;border:1px solid var(--texte);border-radius:3px;font-family:var(--titres);font-weight:650;font-stretch:85%;font-size:14px;text-decoration:none;color:var(--texte)}.ds-onglet:hover{background:var(--texte);color:var(--fond)}.ds-onglet:focus-visible{outline:2px solid var(--accent);outline-offset:2px}"
+    },
+    {
+      "name": "En-tête",
+      "kind": "nav",
+      "refersTo": "en-tete",
+      "description": "Bandeau collant noir film : marque, menu, recherche.",
+      "html": "<header class=\"ds-entete\"><a class=\"ds-marque\" href=\"#\">Kino</a><nav><a href=\"#\">Accueil</a><a href=\"#\">À voir</a><a href=\"#\">Compléter</a></nav><input class=\"ds-recherche\" placeholder=\"Film, personne…\"></header>",
+      "css": ":host{--fond:#f4f4f1;--surface:#fff;--texte:#121212;--discret:#575752;--trait:#d9d9d3;--accent:#e3312d;--film:#0e0e0d;--sur-film:#ecece8;--film-doux:#262624;--bord:#e8902f;--titres:'Archivo','Arial Narrow',sans-serif;font:16px/1.5 -apple-system,BlinkMacSystemFont,'Helvetica Neue',sans-serif;color:var(--texte)}.ds-entete{display:flex;gap:20px;align-items:center;padding:10px 24px;background:var(--film);color:var(--sur-film)}.ds-marque{font-family:var(--titres);font-weight:800;font-stretch:80%;font-size:26px;line-height:1;text-decoration:none;color:#fff}.ds-marque:hover{color:var(--bord)}.ds-entete nav{display:flex;gap:16px}.ds-entete nav a{color:#bdbdb6;text-decoration:none}.ds-entete nav a:hover{color:#fff}.ds-recherche{margin-left:auto;padding:7px 12px;border-radius:3px;border:1px solid #3a3a37;background:var(--film-doux);color:var(--sur-film);font:inherit}.ds-recherche:focus-visible{outline:2px solid var(--accent);outline-offset:2px}"
+    },
+    {
+      "name": "Vue tirée",
+      "kind": "card",
+      "refersTo": "vue-tiree",
+      "description": "Carte de film : affiche dans un cadre noir avec numéro de vue orange, titre étroit, générique court.",
+      "html": "<article class=\"ds-vue\"><a class=\"ds-visuel\" href=\"#\"><span class=\"ds-affiche\"></span><span class=\"ds-num\">1A</span></a><h2><a href=\"#\">Hana-bi</a> <span class=\"ds-annee\">1997</span></h2><p class=\"ds-infos\"><span class=\"ds-signe\">Pépite</span> · <b>dans Plex</b></p><p class=\"ds-phrase\">Réalisé par <b>Takeshi Kitano</b> <small>12</small></p></article>",
+      "css": ":host{--fond:#f4f4f1;--surface:#fff;--texte:#121212;--discret:#575752;--trait:#d9d9d3;--accent:#e3312d;--film:#0e0e0d;--sur-film:#ecece8;--film-doux:#262624;--bord:#e8902f;--titres:'Archivo','Arial Narrow',sans-serif;font:16px/1.5 -apple-system,BlinkMacSystemFont,'Helvetica Neue',sans-serif;color:var(--texte)}.ds-vue{width:190px}.ds-visuel{display:block;position:relative;background:var(--film);padding:5px 5px 17px}.ds-affiche{display:block;aspect-ratio:2/3;background:#5b7fa6;border-radius:1px;transition:opacity .2s cubic-bezier(.16,1,.3,1)}.ds-visuel:hover .ds-affiche{opacity:.88}.ds-num{position:absolute;left:7px;bottom:3px;font:600 10px/1 var(--titres);font-stretch:80%;letter-spacing:.08em;color:var(--bord)}.ds-vue h2{font-family:var(--titres);font-weight:720;font-stretch:84%;font-size:18px;line-height:1.14;margin:10px 0 3px}.ds-vue h2 a{color:inherit;text-decoration:none}.ds-vue h2 a:hover{text-decoration:underline}.ds-annee{font:400 13px -apple-system,sans-serif;color:var(--discret)}.ds-infos{margin:0 0 6px;font-size:13px;color:var(--discret)}.ds-signe{color:var(--texte);font-weight:600;text-decoration:underline wavy var(--accent) 2px;text-underline-offset:4px;text-decoration-skip-ink:none}.ds-phrase{margin:0;font-size:14px;line-height:1.45}.ds-phrase small{font-size:11px;color:var(--discret)}"
+    },
+    {
+      "name": "Bande « Ce soir »",
+      "kind": "custom",
+      "refersTo": "film",
+      "description": "Bande de film perforée ; numéro et durée en orange, barre de durée, première vue entourée au crayon.",
+      "html": "<div class=\"ds-bande\"><article class=\"ds-vf\"><span class=\"ds-bord\">1A · 1 h 43</span><span class=\"ds-aff\"><svg class=\"ds-crayon\" viewBox=\"0 0 100 150\" preserveAspectRatio=\"none\"><path pathLength=\"1\" d=\"M55 5C86 3 98 32 97 76C96 121 79 147 48 146C17 145 3 117 4 71C5 31 21 6 61 9\"/></svg></span><h2>Hana-bi <span>1997</span></h2><span class=\"ds-long\" style=\"--duree:103\"></span><p>Réalisé par <b>Takeshi Kitano</b></p></article><article class=\"ds-vf\"><span class=\"ds-bord\">2A · 1 h 44</span><span class=\"ds-aff\"></span><h2>Souvenirs de Marnie <span>2014</span></h2><span class=\"ds-long\" style=\"--duree:104\"></span><p>Photographie par <b>Atsushi Okui</b></p></article></div>",
+      "css": ":host{--fond:#f4f4f1;--surface:#fff;--texte:#121212;--discret:#575752;--trait:#d9d9d3;--accent:#e3312d;--film:#0e0e0d;--sur-film:#ecece8;--film-doux:#262624;--bord:#e8902f;--titres:'Archivo','Arial Narrow',sans-serif;font:16px/1.5 -apple-system,BlinkMacSystemFont,'Helvetica Neue',sans-serif;color:var(--texte)}.ds-bande{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:170px;gap:18px;padding:22px 18px;background:var(--film);color:var(--sur-film)}.ds-bande::before,.ds-bande::after{content:'';position:absolute;left:0;right:0;height:7px;background:repeating-linear-gradient(90deg,transparent 0 9px,var(--fond) 9px 17px)}.ds-bande::before{top:7px}.ds-bande::after{bottom:7px}.ds-vf{position:relative}.ds-bord{display:block;font:600 12px/1 var(--titres);font-stretch:80%;letter-spacing:.08em;color:var(--bord);margin-bottom:6px}.ds-aff{position:relative;display:block;aspect-ratio:2/3;background:#3f8fd0}.ds-crayon{position:absolute;inset:-9px -11px;width:calc(100% + 22px);height:calc(100% + 18px);overflow:visible;color:var(--accent)}.ds-crayon path{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-dasharray:1;animation:ds-crayon 1.1s cubic-bezier(.16,1,.3,1) .3s backwards}@keyframes ds-crayon{from{stroke-dashoffset:1}}.ds-vf h2{font-family:var(--titres);font-weight:720;font-stretch:84%;font-size:18px;color:#fff;margin:10px 0 3px}.ds-vf h2 span{font:400 13px -apple-system,sans-serif;color:#a6a6a0}.ds-long{display:block;height:3px;margin:6px 0 8px;background:var(--bord);width:min(100%,calc(var(--duree)/110*100%))}.ds-vf p{margin:0;font-size:14px;color:#cfcfca}.ds-vf b{color:#fff}"
+    },
+    {
+      "name": "Tirage vu",
+      "kind": "custom",
+      "refersTo": "crayon-rouge",
+      "description": "Affiche d'un film vu barrée d'un trait de crayon rouge.",
+      "html": "<div class=\"ds-tirage\"><span class=\"ds-aff2\"></span><svg viewBox=\"0 0 100 150\" preserveAspectRatio=\"none\"><path d=\"M10 138C36 98 62 54 91 11\"/></svg></div>",
+      "css": ":host{--fond:#f4f4f1;--surface:#fff;--texte:#121212;--discret:#575752;--trait:#d9d9d3;--accent:#e3312d;--film:#0e0e0d;--sur-film:#ecece8;--film-doux:#262624;--bord:#e8902f;--titres:'Archivo','Arial Narrow',sans-serif;font:16px/1.5 -apple-system,BlinkMacSystemFont,'Helvetica Neue',sans-serif;color:var(--texte)}.ds-tirage{position:relative;width:160px;border:7px solid var(--film);border-bottom-width:22px}.ds-aff2{display:block;aspect-ratio:2/3;background:#c07a3a}.ds-tirage svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;color:var(--accent)}.ds-tirage path{fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round}"
+    }
+  ],
+  "narrative": {
+    "northStar": "La planche contact",
+    "overview": "**Creative North Star: « La planche contact »**\n\nKino se lit comme une planche contact posée sur la table : un papier photo blanc neutre, des bandes de film noires tirées en contact, des numéros de vue et des durées imprimés en orange de bord de pellicule, et le crayon gras rouge de celui qui choisit. Chaque rubrique est une rangée de vues numérotées qu'on fait défiler du doigt ; le choix, l'état « vu » et les signalements s'écrivent à la main, au crayon, par-dessus les tirages. Le monde refuse les rangées d'affiches sur fond sombre des services de vidéo : le fond est le papier, le noir n'appartient qu'au film.\n\nLa densité est celle d'une table de travail : beaucoup d'affiches, du texte courant serré, des titres en Archivo très étroit et très gras qui tiennent sur une colonne de vue. Le texte courant reste en police système, pour que le générique court (« Réalisé par…, Photographie par… ») se lise comme une légende et non comme un titre. La rubrique « Ce soir » est la seule bande de film pleine largeur, avec perforations ; partout ailleurs, chaque affiche est un tirage isolé dans son cadre noir avec son numéro de vue.\n\nLe mouvement est rare : la boucle de crayon se trace une fois au chargement, une carte écartée s'efface, une affiche pâlit au survol. Rien ne flotte, rien ne brille.",
+    "keyCharacteristics": [
+      "Papier photo neutre comme fond, noir de film comme seul aplat sombre.",
+      "Numéros de vue (1A, 2A…) et durées en orange de bord, Archivo étroit à chiffres tabulaires.",
+      "Crayon gras rouge pour tout ce qui est marqué à la main : boucle (choisi), trait (vu), ondulé (Pépite), croix (écarter).",
+      "Titres en Archivo condensé 720–800, texte courant en police système.",
+      "Contrôles carrés à bord noir, qui s'encrent au survol."
+    ],
+    "rules": [
+      {
+        "name": "La règle du crayon",
+        "body": "Le rouge ne sert qu'à ce qu'une main aurait marqué sur la planche (choisi, vu, signalé, écarté, focus). Il n'est jamais une couleur de fond de section ni de bouton au repos.",
+        "section": "colors"
+      },
+      {
+        "name": "La règle du bord",
+        "body": "L'orange n'existe qu'imprimé dans la marge d'un film : sur un cadre noir, en petites capitales étroites. Un orange posé sur le papier est une faute.",
+        "section": "colors"
+      },
+      {
+        "name": "La règle de l'étroit",
+        "body": "Tout titre est en Archivo condensé (largeur 76–85 %) et gras (650–800) avec `text-wrap: balance` ; jamais d'Archivo pour du texte courant, jamais de police système en titre de rubrique.",
+        "section": "typography"
+      },
+      {
+        "name": "La règle des chiffres",
+        "body": "Années, durées, numéros de vue, nombres et scores sont en chiffres tabulaires.",
+        "section": "typography"
+      },
+      {
+        "name": "La règle de la table",
+        "body": "Rien ne s'élève au survol sauf un portrait (3px). Une affiche réagit en pâlissant (opacité 0,88), pas en se soulevant.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do poser chaque affiche dans un cadre noir film avec son numéro de vue en orange bord (Archivo 600, largeur 80 %, +0,08em, chiffres tabulaires).",
+      "Do marquer au crayon rouge (#e3312d) et en SVG tout état posé par l'utilisateur : boucle pour choisi, trait pour vu, ondulé pour Pépite, croix pour écarter.",
+      "Do garder les titres en Archivo condensé gras et le texte courant en police système.",
+      "Do dessiner les contrôles carrés (2–3px) à bord d'encre qui s'encrent au survol.",
+      "Do laisser le papier (#f4f4f1) comme fond ; le noir n'apparaît que comme film (en-tête, bande, cadres)."
+    ],
+    "donts": [
+      "Don't mettre des rangées d'affiches sur fond sombre façon service de vidéo : seule « Ce soir » est une bande de film.",
+      "Don't utiliser l'orange bord ailleurs que dans la marge d'un film.",
+      "Don't étendre les rayures répétées des perforations à d'autres surfaces : elles appartiennent à la bande « Ce soir ».",
+      "Don't utiliser de glyphes ou d'icônes de police pour les marques : la croix, le trait et la boucle sont des tracés SVG.",
+      "Don't arrondir au-delà de 3px, ni utiliser de pilule, sauf le portrait ovale.",
+      "Don't ajouter d'ombre portée aux cartes ni de soulèvement au survol des affiches."
+    ]
+  }
+}

@@ -9,11 +9,11 @@ import unittest
 from pathlib import Path
 from urllib.parse import unquote_plus as unquote
 
-from kino import distant, momo, requetes, serveur, site, wikidata
+from kino import distant, interets, itunes, momo, requetes, serveur, site, sources, wikidata
 from kino.base import ouvrir
 from kino.catalogue import choisir_bande_annonce, construire
 from kino.config import Config
-from kino.sources import (liste_visionnages, noter_visionnages, plex_films, plex_historique,
+from kino.sources import (lire_marques, lire_notes, liste_visionnages, noter_visionnages, plex_films, plex_historique,
                           trakt_visionnages)
 from kino.tmdb import TMDB, choisir
 
@@ -81,7 +81,15 @@ VIDEOS = {1: {"results": [
 
 
 def faux_sparql(requete):
-    """Wikidata hors ligne : Skyfall (pas vu) est un échec en salle adoré, pour l'essai."""
+    """Wikidata hors ligne : Skyfall (pas vu) est un échec en salle adoré, pour l'essai ;
+    Dune 3, en salle, a un identifiant AlloCiné ; Prisoners a été sélectionné à Venise."""
+    if "P1344" in requete:
+        return {"results": {"bindings": [{"tmdb": {"value": "4"}, "fest": {"value": "http://www.wikidata.org/entity/Q49024"}}]}}
+    if "P166" in requete:  # Skyfall, Palme d'or pour l'essai
+        return {"results": {"bindings": [{"tmdb": {"value": "3"}, "prix": {"value": "http://www.wikidata.org/entity/Q179808"}}]}}
+    if "P1265" in requete:
+        return {"results": {"bindings": [{"tmdb": {"value": "50"}, "allocine": {"value": "123456"}}]
+                            if '"50"' in requete else []}}
     return {"results": {"bindings": [{
         "tmdb": {"value": "3"}, "box_office": {"value": "50000000"}, "budget": {"value": "100000000"},
         "notes": {"value": "Q105584=92%|Q105584=8.1/10|Q150248=81/100"}}] if '"3"' in requete else []}}
@@ -107,6 +115,11 @@ class FauxTMDB:
                                               "extract": "Roger Deakins ( ), né en 1949, est un directeur"
                                                          " de la photographie britannique.\n\nIl a éclairé Sicario."}}}}
         chemin = url.split("/3", 1)[1].split("?")[0]
+        if chemin == "/discover/movie":  # cinéma indépendant : un film inconnu du catalogue
+            return {"results": [{"id": 70, "title": "Petit Film", "release_date": "2019-05-01", "vote_count": 300,
+                                 "genre_ids": [18]}] if "page=1&" in url and "with_keywords" in url else []}
+        if chemin.endswith("/keywords"):
+            return {"keywords": [{"id": 1, "name": "border"}]} if chemin.startswith("/movie/1/") else {"keywords": []}
         if chemin.endswith("/videos"):
             return VIDEOS.get(int(chemin.split("/")[2]), {"results": []})
         _, genre, ident = chemin.split("/")
@@ -298,7 +311,7 @@ class Site(unittest.TestCase):
     def test_fiche_film(self):
         sicario = self.lire("film/1.html")
         self.assertIn('<a href="/personne/10.html">Roger Deakins</a> <span class=compteur>3 de tes films</span>', sicario)
-        self.assertIn("<details><summary>Image (1)</summary>", sicario)        # le reste, replié
+        self.assertIn("<h3 class=travail>Image (1)</h3>", sicario)        # le reste, replié
         self.assertIn("Vu le 1 janvier 2020, 5 mai 2023", sicario)
         prisoners = self.lire("film/4.html")
         self.assertIn("Générique partiel", prisoners)
@@ -351,10 +364,10 @@ class Site(unittest.TestCase):
 
     def test_phrases(self):
         d = site.Donnees(self.con, "2026-01-01")
-        recommandation = next(c for _, _, cartes, _ in site.fil(d, "2026-01-01") for c in cartes
-                              if "Recommandé car" in c)
-        # Prisoners : Deakins avec un exemple tiré de mes films, Villeneuve en bref.
-        self.assertIn('Recommandé car <a href="/personne/10.html">Roger Deakins</a> en signe l\'image, comme', recommandation)
+        # La phrase des liens (fiches de mes films vus) : pour Prisoners, Deakins avec un exemple tiré
+        # de mes films, Villeneuve en bref.
+        recommandation = site.phrase_liens(d, [(p, poste) for *_, poste, p in requetes._principaux(d.liens[4])], film=4)
+        self.assertIn('<a href="/personne/10.html">Roger Deakins</a> en signe l\'image, comme', recommandation)
         self.assertIn("et 2 autres de tes films ; <a href=\"/personne/11.html\">Denis Villeneuve</a> le réalise.",
                       recommandation)
         # Un exemple n'est donné que pour le même poste : Emily Blunt ne réalise rien dans mes films.
@@ -390,11 +403,19 @@ class EnSalle(unittest.TestCase):
         d = site.Donnees(con, "2026-12-20")
         self.assertEqual([i for i, _ in site.a_l_affiche(d)], [50])
         carte = site._carte_en_salle(d, *site.a_l_affiche(d)[0])
-        self.assertIn("En salle · sorti le 16 décembre 2026", carte)
-        self.assertIn('Recommandé car <a href="/personne/11.html">Denis Villeneuve</a> le réalise, comme', carte)
+        self.assertIn("<p class=infos>Sorti le 16 déc.</p>", carte)
+        self.assertIn('Réalisé par <b><a href="/personne/11.html">Denis Villeneuve</a></b>', carte)
+        self.assertIn('Photographie par <a href="/personne/30.html">Un Inconnu</a>', carte)  # inconnu : pas en gras
         self.assertEqual(con.execute("SELECT a_l_affiche FROM film WHERE tmdb_id = 1").fetchone()[0], 0)
         rubriques = {t: c for t, _, c, _ in site.fil(d, "2026-12-20")}
         self.assertEqual(len(rubriques["À l'affiche"]), 1)
+        con.execute("UPDATE film SET date_sortie = '1987-03-01' WHERE tmdb_id = 50")  # une ressortie
+        rubriques = {t: c for t, _, c, _ in site.fil(site.Donnees(con, "2026-12-20"), "2026-12-20")}
+        self.assertNotIn("À l'affiche", rubriques)
+        # Séances : la page AlloCiné du film, sinon la recherche sur son titre.
+        self.assertIn('href="https://www.allocine.fr/seance/film-123456/pres-de-115755/"', carte)
+        self.assertIn('href="https://www.allocine.fr/rechercher/?q=Sans+lien"', site.page_film(d, 51))
+        self.assertNotIn("Séances", site.page_film(d, 4))
 
 
 class Animation(unittest.TestCase):
@@ -458,6 +479,82 @@ class Serveur(unittest.TestCase):
                 serveur.noter(self.vus, demande)
         self.assertFalse(self.vus.exists())
 
+    def test_seerr(self):
+        config = Config(seerr_url="http://seerr", seerr_cle="cle")
+        appels = []
+
+        def lire(url, entetes=None, corps=None):
+            appels.append((url, entetes, corps))
+            return {"mediaInfo": {"status": 5}} if url.endswith("/141") else None
+        self.assertEqual(serveur.seerr_statut(config, "141", lire), "disponible")
+        self.assertEqual(serveur.seerr_statut(config, "550", lire), "absent")
+        serveur.seerr_demander(config, 550, lire)
+        self.assertEqual(appels[-1], ("http://seerr/api/v1/request", {"X-Api-Key": "cle"},
+                                      {"mediaType": "movie", "mediaId": 550}))
+        with self.assertRaises(ValueError):
+            serveur.seerr_demander(config, "-1", lire)
+
+    def test_marquer_dans_plex(self):
+        dossier = Path(tempfile.mkdtemp())
+        config = Config(plex_jeton="jeton", marques_plex=str(dossier / "marques_plex.tsv"))
+        appels = []
+
+        def lire(url, entetes=None, corps=None, methode=None):
+            appels.append((url, methode))
+            if "matches" in url:
+                return {"MediaContainer": {"Metadata": [{"ratingKey": "abc"}]}} if "141" in url else {}
+        self.assertTrue(serveur.marquer_plex(config, {"film": 141}, "2026-11-13", lire))
+        self.assertEqual(appels[-1], ("https://metadata.provider.plex.tv/actions/scrobble"
+                                      "?identifier=tv.plex.provider.metadata&key=abc", "PUT"))
+        self.assertFalse(serveur.marquer_plex(config, {"film": 999}, "2026-11-13", lire))  # inconnu de plex.tv
+        self.assertFalse(serveur.marquer_plex(Config(), {"film": 141}, "2026-11-13", lire))  # sans jeton
+        self.assertEqual(lire_marques(config.marques_plex), {141: {"2026-11-13"}})
+
+    def test_echos_du_marquage(self):
+        marques = {141: {"2026-11-13"}}
+        plex = [(141, "2026-11-13", "Donnie Darko"), (141, "2026-11-14", "Donnie Darko"),
+                (141, "2026-12-25", "Donnie Darko"), (550, "2026-11-13", "Fight Club")]
+        self.assertEqual(sources.sans_echos(plex, marques),
+                         [(141, "2026-12-25", "Donnie Darko"), (550, "2026-11-13", "Fight Club")])
+
+    def test_noter_film(self):
+        dossier = Path(tempfile.mkdtemp())
+        notes = dossier / "notes.tsv"
+        notes.write_text("# en-tête\n10409\t4\tBallroom Dancing\n", encoding="utf-8")
+        config = Config(notes=str(notes))
+        self.assertFalse(serveur.noter_film(config, {"film": 141, "note": 4.5, "titre": "Donnie Darko"}))
+        self.assertFalse(serveur.noter_film(config, {"film": 10409, "note": 3}))  # le titre reste
+        self.assertEqual(lire_notes(notes), {10409: 3.0, 141: 4.5})
+        self.assertIn("10409\t3\tBallroom Dancing\n", notes.read_text())
+        for mauvaise in (0, 5.5, 4.2, "4", True):
+            with self.assertRaises(ValueError):
+                serveur.noter_film(config, {"film": 141, "note": mauvaise})
+        appels = []
+
+        def lire(url, entetes=None, corps=None, methode=None):
+            appels.append((url, methode))
+            return {"MediaContainer": {"Metadata": [{"ratingKey": "abc"}]}} if "matches" in url else None
+        self.assertTrue(serveur.noter_film(Config(notes=str(notes), plex_jeton="j"), {"film": 141, "note": 3.5}, lire))
+        self.assertEqual(appels[-1], ("https://metadata.provider.plex.tv/actions/rate?identifier="
+                                      "tv.plex.provider.metadata&key=abc&rating=7", "PUT"))
+
+    def test_etoiles_sur_les_films_vus(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        d = site.Donnees(con, "2026-01-01", notes={1: 4.5})
+        self.assertIn('data-note="4.5"', site.page_film(d, 1))
+        self.assertIn("4.5/5", site.page_film(d, 1))
+        self.assertIn("Pas encore noté", site.page_film(d, 2))
+        self.assertNotIn("class=noter", site.page_film(d, 4))  # pas vu
+
+    def test_bloc_seerr_hors_plex(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        con.execute("UPDATE film SET dans_plex = 1 WHERE tmdb_id = 1")
+        d = site.Donnees(con, "2026-01-01")
+        self.assertIn('class=seerr data-film="4"', site.page_film(d, 4))
+        self.assertNotIn("class=seerr", site.page_film(d, 1))
+
     def test_boutons_seulement_sur_les_films_pas_vus(self):
         con, *_ = catalogue(TRAKT)
         self.addCleanup(con.close)
@@ -496,6 +593,258 @@ class ParTravail(unittest.TestCase):
             self.assertFalse(site.dans_son_propre_role(role, "Steven Spielberg"), role)
 
 
+class ToutJusteDisponible(unittest.TestCase):
+    def test_sorties_itunes(self):
+        con, faux, tmdb, _ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        flux = {"feed": {"entry": [
+            {"id": {"attributes": {"im:id": "9"}}, "im:name": {"label": "Prisoners"},
+             "im:releaseDate": {"label": "2026-10-01T00:00:00-07:00"}},
+            {"id": {"attributes": {"im:id": "8"}}, "im:name": {"label": "Vieux Film"},
+             "im:releaseDate": {"label": "1990-01-01T00:00:00-07:00"}}]}}
+        tmdb.lire = lambda url, entetes=None: (
+            {"results": [{"id": 4, "title": "Prisoners", "release_date": "2026-09-18"}]} if "search/movie" in url
+            else faux(url, entetes))
+        lire = lambda url, entetes=None: flux if "genre" not in url else {}
+        self.assertEqual(itunes.sorties(tmdb, "2026-11-13", lire), [(4, "https://itunes.apple.com/fr/movie/id9")])
+
+    def test_rubrique(self):
+        con, *_ = catalogue(TRAKT, itunes=[(50, "https://itunes.apple.com/fr/movie/id9")])
+        self.addCleanup(con.close)
+        d = site.Donnees(con, "2026-12-20")
+        rubriques = {t: c for t, _, c, _ in site.fil(d, "2026-12-20")}
+        self.assertIn("Dune 3", rubriques["Tout juste disponible"][0])
+        self.assertIn('href="https://itunes.apple.com/fr/movie/id9"', site.page_film(d, 50))
+
+
+class Completer(unittest.TestCase):
+    def test_mosaique(self):
+        con, *_ = catalogue(TRAKT[:3])  # Skyfall pas vu
+        self.addCleanup(con.close)
+        con.execute("UPDATE film SET votes = 5000 WHERE tmdb_id IN (3, 8)")
+        d = site.Donnees(con, "2026-01-01")
+        proposes = site.probablement_vus(d)
+        self.assertNotIn(1, proposes)                # déjà vu
+        self.assertEqual(proposes[0], 3)            # Skyfall (Palme d'or) avant Blade Runner, volet d'une franchise
+        self.assertEqual(d.films[3]["recompense"], "Palme d'or")
+        self.assertIn(8, proposes)
+        page = site.page_completer(d)
+        self.assertIn('class=tuile data-film="8"', page)
+        self.assertIn("<span class=prix>Palme d&#x27;or</span>", page)
+        # Deux films de festival pour un autre : Skyfall (Palme d'or), Prisoners (sélection à Venise), puis le reste.
+        self.assertEqual(proposes[:2], [3, 4])
+        self.assertFalse(d.films[proposes[2]].get("recompense") or d.films[proposes[2]].get("selection"))
+
+    def test_pas_vus(self):
+        chemin = Path(tempfile.mkdtemp()) / "pas_vus.tsv"
+        self.assertEqual(sources.noter_pas_vus(chemin, [3, 8, 3]), 2)
+        self.assertEqual(sources.noter_pas_vus(chemin, [8, 70]), 1)
+        self.assertEqual(sources.lire_pas_vus(chemin), {3, 8, 70})
+        con, *_ = catalogue(TRAKT[:3])
+        self.addCleanup(con.close)
+        con.execute("UPDATE film SET votes = 5000 WHERE tmdb_id IN (3, 8)")
+        proposes = site.probablement_vus(site.Donnees(con, "2026-01-01", pas_vus={3, 70}))
+        self.assertNotIn(3, proposes)
+        self.assertIn(8, proposes)
+
+    def test_decocher(self):
+        vus = Path(tempfile.mkdtemp()) / "vus.tsv"
+        noter_visionnages(vus, [(141, "", "Donnie Darko"), (141, "2024-01-01", "Donnie Darko"), (550, "", "")])
+        self.assertEqual(serveur.decocher(Config(), vus, {"film": 141}), 1)
+        self.assertEqual([(v["tmdb"], v["date"]) for v in liste_visionnages(vus)], [(141, "2024-01-01"), (550, "")])
+        self.assertEqual(serveur.decocher(Config(), vus, {"film": 141}), 0)
+
+
+class NotesDansLesLiens(unittest.TestCase):
+    def test_poids(self):
+        self.assertEqual([requetes.poids_note(n) for n in (None, 1, 2, 3, 4, 5)], [1.0, 0.25, 0.5, 1.0, 1.2, 1.5])
+        self.assertAlmostEqual(requetes.poids_note(4.5), 1.35)
+
+    def test_score_suit_les_notes(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        neutre = requetes.score(requetes.liens_a_voir(con, votes_min=0)[1][4])
+        aime = requetes.score(requetes.liens_a_voir(con, votes_min=0, notes={1: 5, 2: 5})[1][4])
+        deteste = requetes.score(requetes.liens_a_voir(con, votes_min=0, notes={1: 1, 2: 1})[1][4])
+        self.assertGreater(aime, neutre)
+        self.assertGreater(neutre, deteste)
+        # Le nombre de films affiché reste le vrai compte.
+        compte = lambda notes: sorted(n for n, *_ in requetes.liens_a_voir(con, votes_min=0, notes=notes)[1][4])
+        self.assertEqual(compte({1: 1}), compte(None))
+
+
+class ANoter(unittest.TestCase):
+    def test_films_vus_sans_note(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        d = site.Donnees(con, "2026-01-01", notes={2: 4})
+        self.assertEqual(site.a_noter(d), [1, 3])  # Sicario vu en 2023, Skyfall en 2022 ; Blade Runner 2049 noté
+        self.assertIn('class="noter mosaique-note" data-film="1"', site.page_a_noter(d))
+
+
+class Graphe(unittest.TestCase):
+    def test_film_relie(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        d = site.Donnees(con, "2026-01-01", notes={2: 4.5})
+        g = site.graphe(d, 4)  # Prisoners : relié par Deakins et Villeneuve
+        types = {n["id"]: n["type"] for n in g["noeuds"]}
+        self.assertEqual(types["f4"], "centre")
+        self.assertEqual(types["p10"], "personne")
+        self.assertEqual(types["f2"], "vu")
+        self.assertIn({"de": "p10", "a": "f2"}, g["liens"])
+        self.assertEqual(next(n for n in g["noeuds"] if n["id"] == "f2")["note"], 4.5)
+        self.assertIn('class=graphe-donnees', site.page_film(d, 4))
+
+
+class PlexInjoignable(unittest.TestCase):
+    def test_derniere_liste_connue(self):
+        from kino import __main__ as cli, sources as src
+        copie = Path(tempfile.mkdtemp()) / "plex.json"
+        config = Config(plex_url="http://nas", plex_jeton="j", plex_copie=str(copie))
+        original = cli.plex_films
+        self.addCleanup(setattr, cli, "plex_films", original)
+        cli.plex_films = lambda c: iter([{"tmdb": 1, "titre": "Sicario", "vu": True, "date": "2024-01-01"}])
+        self.assertEqual(len(cli.lire_bibliotheque_plex(config)), 1)
+        def injoignable(c):
+            raise cli.ErreurReseau("No route to host")
+        cli.plex_films = injoignable
+        self.assertEqual(cli.lire_bibliotheque_plex(config)[0]["titre"], "Sicario")
+        copie.unlink()
+        self.assertEqual(cli.lire_bibliotheque_plex(config), [])
+
+
+class Familles(unittest.TestCase):
+    def test_varier(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        d = site.Donnees(con, "2026-01-01")
+        self.assertEqual(d.familles[1], d.familles[2])  # Sicario et Blade Runner 2049 : même équipe
+        self.assertEqual(site.famille(d, 4), d.familles[1])  # Prisoners rejoint leur famille
+        self.assertEqual(site.varier(d, [4, 1, 2], par_famille=2), [4, 1])
+
+
+class PasPourMoi(unittest.TestCase):
+    def test_ecarte_partout(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        self.assertIn(4, site.Donnees(con, "2026-01-01").scores)
+        d = site.Donnees(con, "2026-01-01", refuses={4})
+        self.assertNotIn(4, d.scores)
+        self.assertNotIn(4, [l["id"] for l in d.a_voir])
+        self.assertIn("Écarté de tes recommandations", site.page_film(d, 4))
+        self.assertIn('class=pas-pour-moi data-film="4"', site._carte_recommande(site.Donnees(con, "2026-01-01"), 4))
+
+    def test_liste(self):
+        chemin = Path(tempfile.mkdtemp()) / "pas_pour_moi.tsv"
+        sources.noter_pas_vus(chemin, [4, 5])
+        self.assertTrue(sources.retirer_des_ids(chemin, 4))
+        self.assertFalse(sources.retirer_des_ids(chemin, 4))
+        self.assertEqual(sources.lire_pas_vus(chemin), {5})
+
+
+class APropos(unittest.TestCase):
+    def test_page(self):
+        from kino import apropos
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        page = apropos.page(site.Donnees(con, "2026-01-01", notes={1: 5}))
+        self.assertIn("S = <b>L</b> + <b>A</b>", page)
+        self.assertIn("<th>π</th>", page)
+
+
+class Carte(unittest.TestCase):
+    def test_films_lies_par_leurs_equipes(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        c = site.carte(site.Donnees(con, "2026-01-01", notes={1: 5}))
+        ids = {n["id"]: n for n in c["noeuds"]}
+        self.assertTrue(ids[1]["v"] and ids[1]["n"] == 5)
+        self.assertFalse(ids[4]["v"])  # Prisoners, recommandé
+        sicario_br = next(l for l in c["liens"] if {l[0], l[1]} == {1, 2})
+        self.assertIn("Roger Deakins", [c["personnes"][p] for p in sicario_br[3]])
+
+
+class Decouverte(unittest.TestCase):
+    def test_qualite(self):
+        peu_de_votes = interets.qualite({"note": 9.5, "votes": 10})
+        beaucoup = interets.qualite({"note": 8.0, "votes": 3000})
+        self.assertLess(peu_de_votes, beaucoup)  # 9,5 sur 10 votes ne prouve rien
+        self.assertAlmostEqual(interets.qualite({"note": 8.0, "votes": 3000, "metacritic": 90, "rotten": 96}),
+                               (interets.note_tmdb_corrigee({"note": 8.0, "votes": 3000}) + 9.0 + 9.6) / 3)
+        self.assertEqual(interets.qualite({"note": 9.9, "votes": 10 ** 6, "metacritic": 100}, prix=3.5), 10.0)
+        self.assertIsNone(interets.qualite({}))
+
+    def test_rubriques(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        con.execute("UPDATE film SET votes = 500, note = 8.6, langue = 'fa' WHERE tmdb_id = 4")  # Prisoners
+        d = site.Donnees(con, "2026-01-01")
+        self.assertIn(4, site.pepites(d))
+        self.assertEqual(site.hors_zone(d)[0][:2], (4, ("langue", "fa")))
+        self.assertIn("Le cinéma iranien : tu n'en as jamais vu", site._carte_hors_zone(d, *site.hors_zone(d)[0]))
+
+
+class PrixDeFestival(unittest.TestCase):
+    def test_selection_sans_prix(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        d = site.Donnees(con, "2026-01-01")
+        self.assertEqual(d.films[4]["selection"], "Venise")
+        self.assertEqual(site._poids_prix(d.films[4]), 1.0)
+        self.assertIn("Sélectionné à Venise", site.page_film(d, 4))
+        self.assertEqual(wikidata.poids_selection(["Locarno", "Cannes"]), 1.0)
+
+    def test_poids(self):
+        self.assertEqual(wikidata.poids_prix(["Palme d'or"]), 3.5)
+        self.assertEqual(wikidata.poids_prix(["Caméra d'or", "Prix Un certain regard"]), 2.5)
+        self.assertEqual(wikidata.poids_prix([]), 0)
+
+    def test_fiche_et_score(self):
+        con, *_ = catalogue(TRAKT[:3])  # Skyfall, Palme d'or dans le faux Wikidata
+        self.addCleanup(con.close)
+        d = site.Donnees(con, "2026-01-01")
+        self.assertIn("Primé en festival : Palme d&#x27;or", site.page_film(d, 3))
+        self.assertGreaterEqual(d.interets[3][0], 3.5)
+
+
+class CentresDInteret(unittest.TestCase):
+    def test_profil_et_affinite(self):
+        films = {1: {"genres": "16", "langue": "ja", "annee": 1997}, 2: {"genres": "16", "langue": "ja", "annee": 2001},
+                 3: {"genres": "35", "langue": "fr", "annee": 2010}, 4: {"genres": "35", "langue": "fr", "annee": 2012}}
+        prof = interets.profil(films, {1: 5, 2: 4.5, 3: 2, 4: 2.5})
+        anime_japonais = {"genres": "16", "langue": "ja", "annee": 2003}
+        comedie = {"genres": "35", "langue": "fr", "annee": 2011}
+        points, trait = interets.affinite(anime_japonais, prof)
+        self.assertGreater(points, 0)
+        self.assertLess(interets.affinite(comedie, prof)[0], 0)
+        self.assertIn("que tu notes 4,8 en moyenne sur 2 films", interets.libelle(trait, prof))
+        self.assertEqual(interets.affinite(anime_japonais, {}), (0, None))
+
+    def test_bonus_momo(self):
+        self.assertEqual(interets.bonus_momo(7, [10], {7: ["a"]}, {10: ["b"]}),
+                         interets.BONUS_MOMO_FILM + interets.BONUS_MOMO_PERSONNE)
+        self.assertEqual(interets.bonus_momo(7, [11], {}, {10: ["b"]}), 0)
+
+    def test_fiche(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        d = site.Donnees(con, "2026-01-01", momo=({}, {10: [{"id": "a", "titre": "Deakins", "site": ""}]}))
+        self.assertIn("Ta bibliothèque Momo consacre des articles", site.page_film(d, 4))
+        self.assertGreater(d.interets[4][0], 0)
+
+
+class CourtsMetrages(unittest.TestCase):
+    def test_jamais_proposes(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        proposes = lambda: [l["id"] for l in requetes.a_voir(con, votes_min=0)]
+        self.assertIn(4, proposes())  # Prisoners : durée lue sur sa fiche TMDB
+        self.assertEqual(con.execute("SELECT duree FROM film WHERE tmdb_id = 4").fetchone()[0], 153)
+        con.execute("UPDATE film SET duree = 20 WHERE tmdb_id = 4")
+        self.assertNotIn(4, proposes())
+
+
 class Remerciements(unittest.TestCase):
     def test_pas_de_credit(self):
         con, *_ = catalogue(TRAKT)
@@ -521,11 +870,61 @@ class Cultes(unittest.TestCase):
     def test_carte(self):
         con, *_ = catalogue(TRAKT[:3])
         self.addCleanup(con.close)
-        rubriques = {r[0]: r[2] for r in site.fil(site.Donnees(con, "2026-01-01"), "2026-01-01")}
-        carte = rubriques["Films cultes"][0]
+        d = site.Donnees(con, "2026-01-01")
+        carte = site._carte_recommande(d, 3)
         self.assertIn("Skyfall", carte)
-        self.assertIn("Recommandé car", carte)
+        self.assertIn(3, [l["tmdb_id"] for l in d.cultes])
+        self.assertIn('Photographie par <b><a href="/personne/10.html">Roger Deakins</a></b>', carte)
         self.assertNotIn("Metacritic", carte)
+
+
+class DansLaMemeVeine(unittest.TestCase):
+    def test_films_proches(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        d = site.Donnees(con, "2026-01-01")
+        proches = dict(site.films_proches(d, 1))  # Sicario
+        self.assertIn(4, proches)                 # Prisoners : Deakins et Villeneuve en commun
+        self.assertNotIn(2, proches)              # Blade Runner 2049 : déjà vu
+        self.assertIn("Dans la même veine", site.page_film(d, 1))
+
+
+class CeSoirEtChefsDOeuvre(unittest.TestCase):
+    def test_rubriques(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        con.execute("UPDATE film SET dans_plex = 1, duree = 95 WHERE tmdb_id = 4")
+        d = site.Donnees(con, "2026-01-01")
+        self.assertEqual(site.ce_soir(d), [4])
+        d.films[4]["duree"] = 153
+        self.assertEqual(site.ce_soir(d), [])  # trop long pour ce soir
+        self.assertIn((11, 4), site.chefs_d_oeuvre(d))  # Villeneuve : deux films vus, Prisoners manque
+
+
+class Composition(unittest.TestCase):
+    def test_trois_une_pepite_un_ailleurs(self):
+        con, *_ = catalogue(TRAKT)
+        self.addCleanup(con.close)
+        d = site.Donnees(con, "2026-01-01")
+        d.films[3]["votes"], d.films[3]["note"] = 600, 8.6           # Skyfall : une pépite
+        d.films[4]["langue"], d.films[4]["votes"] = "fa", 9000       # Prisoners : hors de mes habitudes
+        for i in (101, 102, 103, 104):
+            d.films[i] = {"tmdb_id": i, "titre": f"Film {i}", "votes": 9000, "note": 6.5}  # sans langue ni genre
+        choix = site.composer(d, [101, 102, 103, 104, 4, 3])
+        self.assertEqual(choix, [(101, "reco"), (102, "reco"), (103, "reco"), (3, "pepite"), (4, "ailleurs")])
+        # Sans pépite ni film ailleurs : les places reviennent aux suivants.
+        self.assertEqual([n for _, n in site.composer(d, [101, 102, 103, 104])], ["reco"] * 4)
+
+
+class UnFilmUneRubrique(unittest.TestCase):
+    def test_pas_de_doublon_sur_l_accueil(self):
+        con, *_ = catalogue(TRAKT[:3])
+        self.addCleanup(con.close)
+        d = site.Donnees(con, "2026-01-01", lus={3: [{"id": "a", "titre": "t", "site": "", "date": "", "phrase": ""}]})
+        cartes = [c for t, _, cs, forme in site.fil(d, "2026-01-01") if forme == "films" and t != "Tes derniers films"
+                  for c in cs]
+        films = [c.split('href="/film/')[1].split(".html")[0] for c in cartes]
+        self.assertEqual(len(films), len(set(films)))
 
 
 class Wikipedia(unittest.TestCase):
@@ -579,6 +978,15 @@ class Momo(unittest.TestCase):
         original, momo.juger = momo.juger, juger
         self.addCleanup(setattr, momo, "juger", original)
 
+        def demander(texte, modele, longueur=1500):
+            self.demandes.append(texte)
+            if "parle-t-il de cinéma" in texte:
+                return {"cinema": "Sicario" in texte or "Villeneuve" in texte}
+            return {"films": [{"titre": "Prisoners", "annee": 2013, "phrase": "un sommet"}]} if "Sicario" in texte else {"films": []}
+        self.demandes = []
+        original_d, momo._demander = momo._demander, demander
+        self.addCleanup(setattr, momo, "_demander", original_d)
+
     def test_candidats(self):
         index = sqlite3.connect(self.index)
         self.addCleanup(index.close)
@@ -597,6 +1005,51 @@ class Momo(unittest.TestCase):
         self.assertEqual(list(personnes), [10])
         momo.relier(self.con, self.config)
         self.assertEqual(len(self.lus), 4)  # rien de changé : rien à relire
+
+    def test_films_recommandes(self):
+        _, _, tmdb, _ = catalogue(TRAKT)
+        tmdb.lire = lambda url, entetes=None: {"results": [{"id": 4, "title": "Prisoners", "release_date": "2013-09-18"}]}
+        momo.relier(self.con, self.config, tmdb)
+        lus = momo.lus_dans_momo(self.json)
+        self.assertEqual(list(lus), [4])
+        self.assertEqual(lus[4][0]["phrase"], "un sommet")
+        tri = json.loads(self.json.read_text())["cinema"]
+        self.assertEqual(sorted(a for a, oui in tri.items() if oui), ["a1", "a2"])
+        nombre = len(self.demandes)
+        momo.relier(self.con, self.config, tmdb)
+        self.assertEqual(len(self.demandes), nombre)  # rien de nouveau : rien à relire
+
+    def test_retrouver(self):
+        resultats = {"Tokyo Godfathers": [{"id": 1, "title": "Tokyo Godfathers", "release_date": "2003-11-08", "vote_count": 900},
+                                          {"id": 2, "title": "Making of Tokyo Godfathers", "release_date": "2004", "vote_count": 3}],
+                     "LA Confidential": [{"id": 3, "title": "L.A. Confidential", "release_date": "1997", "vote_count": 5000}],
+                     "Les Misérables": [{"id": 4, "title": "Les Misérables", "release_date": "2012", "vote_count": 5000},
+                                        {"id": 5, "title": "Les Misérables", "release_date": "2019", "vote_count": 3000}]}
+        class Faux:
+            config = Config()
+            def obtenir(self, chemin, query, language):
+                return {"results": resultats.get(query, [])}
+        self.assertEqual(momo._retrouver(Faux(), "Tokyo Godfathers", 2001), 1)  # année fausse, titre sans concurrent
+        self.assertEqual(momo._retrouver(Faux(), "LA Confidential", None), 3)   # ponctuation
+        self.assertEqual(momo._retrouver(Faux(), "Les Misérables", 2019), 5)    # l'année départage
+        self.assertIsNone(momo._retrouver(Faux(), "Les Misérables", None))      # homonymes : on ne devine pas
+
+    def test_rubrique_lu_dans_momo(self):
+        lus = {4: [{"id": "a1", "titre": "Sicario, critique", "site": "revue.fr", "date": "2026-11-01", "phrase": "un sommet"}]}
+        d = site.Donnees(self.con, "2026-01-01", lus=lus)
+        self.assertEqual(site.lus_dans_momo(d), [4])
+        self.assertIn("« un sommet » — <a href=\"feuillet://read/a1\">", site._carte_lu(d, 4))
+        self.assertIn("<h2>Dans Momo</h2>", site.page_film(d, 4))
+
+    def test_films_a_venir(self):
+        con, *_ = catalogue(TRAKT, a_l_affiche=[50])  # Dune 3 sort le 16 décembre 2026
+        self.addCleanup(con.close)
+        self.assertIn(50, [i for i, _ in site.films_a_venir(site.Donnees(con, "2026-12-01"))])
+        self.assertNotIn(50, [i for i, _ in site.films_a_venir(site.Donnees(con, "2026-12-20"))])
+        lus = {50: [{"id": "a1", "titre": "Dune 3 en avance", "site": "", "date": "2026-11-01", "phrase": ""}]}
+        avant = site.Donnees(con, "2026-12-01", lus=lus)
+        self.assertNotIn(50, site.lus_dans_momo(avant))  # pas encore sorti : rubrique à venir
+        self.assertIn('Lu dans <a href="feuillet://read/a1">', site._carte_a_venir(avant, 50, []))
 
     def test_fiche_film(self):
         momo.relier(self.con, self.config)

@@ -31,6 +31,9 @@ LIENS_MAX = 3
 PAR_PERSONNE = 3
 # En dessous, un film est trop confidentiel pour être proposé (courts, projets d'école…).
 VOTES_MIN = 20
+# En dessous, en minutes, c'est un court métrage : jamais proposé (durée connue seulement
+# pour les films dont la fiche TMDB a été lue).
+LONG_METRAGE = 60
 
 
 # Ce qu'un lien vaut selon le poste tenu sur le film proposé : l'image d'abord,
@@ -64,20 +67,45 @@ def relie(poste_vu, anime_vu, poste, anime):
     return anime_vu == anime or not ({poste_vu, poste} & POSTES_PAR_NATURE)
 
 
-def oeuvres_vues(con):
-    """Mes œuvres où chaque personne tient un poste clé : {personne: [(œuvre, poste, animé)]}."""
+# Ce que pèse un film vu selon ma note sur 5 (notes.tsv) ; sans note, 1. Les demi-étoiles
+# prennent la valeur du milieu.
+POIDS_NOTES = {1: 0.25, 2: 0.5, 3: 1.0, 4: 1.2, 5: 1.5}
+
+
+def poids_note(note):
+    if note is None:
+        return 1.0
+    bas = max(1, min(5, int(note)))
+    haut = min(5, bas + 1)
+    return POIDS_NOTES[bas] + (POIDS_NOTES[haut] - POIDS_NOTES[bas]) * (min(note, 5) - bas)
+
+
+def oeuvres_vues(con, notes=None):
+    """Mes œuvres où chaque personne tient un poste clé : {personne: [(œuvre, poste, animé, poids)]},
+    le poids venant de ma note du film (voir poids_note)."""
+    notes = notes or {}
     vues = defaultdict(list)
     for l in con.execute(
-            """SELECT c.personne_id, c.poste, vu.oeuvre, f.genres
+            """SELECT c.personne_id, c.poste, vu.oeuvre, vu.film_id, f.genres
                FROM credit c JOIN vu USING (film_id) JOIN film f ON f.tmdb_id = c.film_id
                WHERE c.cle = 1"""):
-        vues[l["personne_id"]].append((l["oeuvre"], l["poste"], est_anime(l["genres"])))
+        vues[l["personne_id"]].append((l["oeuvre"], l["poste"], est_anime(l["genres"]),
+                                       poids_note(notes.get(l["film_id"]))))
     return vues
 
 
 def compter(vues, poste, anime):
     """Combien de ces œuvres vues relient un film, animé ou non, où la personne tient ce poste."""
-    return len({o for o, p, a in vues if relie(p, a, poste, anime)})
+    return len({o for o, p, a, *_ in vues if relie(p, a, poste, anime)})
+
+
+def compter_pondere(vues, poste, anime):
+    """Comme compter, chaque œuvre pesant selon ma note (la meilleure de ses volets)."""
+    poids = {}
+    for o, p, a, *w in vues:
+        if relie(p, a, poste, anime):
+            poids[o] = max(poids.get(o, 0), w[0] if w else 1.0)
+    return sum(poids.values())
 
 
 def poids_poste(postes):
@@ -87,8 +115,9 @@ def poids_poste(postes):
 
 def _principaux(liens):
     """Les LIENS_MAX liens qui comptent pour un film, les plus forts d'abord.
-    liens : [(n, poste, personne)] ; renvoie [(valeur, n, poste, personne)]."""
-    valeurs = [(POIDS_POSTES.get(poste, 0) * math.sqrt(n), n, poste, p) for n, poste, p in liens]
+    liens : [(n, poste, personne)] ou [(n, poste, personne, n pondéré par mes notes)] ;
+    renvoie [(valeur, n, poste, personne)]. La valeur suit le compte pondéré quand il existe."""
+    valeurs = [(POIDS_POSTES.get(poste, 0) * math.sqrt(m[0] if m else n), n, poste, p) for n, poste, p, *m in liens]
     return sorted((v for v in valeurs if v[0] > 0), reverse=True)[:LIENS_MAX]
 
 
@@ -196,30 +225,32 @@ def duos(con, limite=30, minimum=2, avec_distribution=False):
     return resultat
 
 
-def liens_a_voir(con, votes_min=20, aujourdhui=None):
+def liens_a_voir(con, votes_min=20, aujourdhui=None, notes=None):
     """Films non vus reliés à mes films vus : (films, liens, noms).
     films : {id: ligne} ; liens : {id: [(n, poste, personne)]} ; noms : {personne: nom}."""
     aujourdhui = aujourdhui or date.today().isoformat()
     ecartes = " AND ".join(
         f"',' || COALESCE(f.genres, '') || ',' NOT LIKE '%,{g},%'" for g in GENRES_ECARTES)
-    vues = oeuvres_vues(con)
+    vues = oeuvres_vues(con, notes)
     lignes = con.execute(
         f"""SELECT f.tmdb_id, f.titre, f.annee, f.dans_plex, f.genres, c.personne_id,
                   GROUP_CONCAT(DISTINCT c.poste) AS postes, p.nom
            FROM credit c JOIN film f ON f.tmdb_id = c.film_id JOIN personne p ON p.tmdb_id = c.personne_id
            WHERE c.cle = 1 AND c.film_id NOT IN (SELECT film_id FROM vu)
              AND f.date_sortie <= ? AND COALESCE(f.votes, 0) >= ? AND {ecartes}
+             AND COALESCE(f.duree, ?) >= ?
            GROUP BY c.film_id, c.personne_id""",
-        (aujourdhui, votes_min),
+        (aujourdhui, votes_min, LONG_METRAGE, LONG_METRAGE),
     ).fetchall()
     films, liens, noms = {}, defaultdict(list), {}
     for l in lignes:
         poste = poids_poste(l["postes"].split(","))
-        n = compter(vues.get(l["personne_id"], ()), poste, est_anime(l["genres"]))
+        vues_p, anime = vues.get(l["personne_id"], ()), est_anime(l["genres"])
+        n = compter(vues_p, poste, anime)
         if n < 2:
             continue
         films[l["tmdb_id"]] = l
-        liens[l["tmdb_id"]].append((n, poste, l["personne_id"]))
+        liens[l["tmdb_id"]].append((n, poste, l["personne_id"], compter_pondere(vues_p, poste, anime)))
         noms[l["personne_id"]] = l["nom"]
     return films, liens, noms
 
@@ -228,12 +259,14 @@ def raisons(liens, noms):
     return [f"{noms[p]} ({poste_fr(poste)}, {n} vus)" for _, n, poste, p in _principaux(liens)]
 
 
-def a_voir(con, limite=30, votes_min=VOTES_MIN, aujourdhui=None):
-    """Films non vus les plus reliés à mes films vus, chacun avec ses raisons."""
-    films, liens, noms = liens_a_voir(con, votes_min, aujourdhui)
+def a_voir(con, limite=30, votes_min=VOTES_MIN, aujourdhui=None, notes=None, bonus=None):
+    """Films non vus les plus reliés à mes films vus (pondérés par mes notes), chacun avec ses
+    raisons. bonus : {film: points} ajoutés au score pour le classement (centres d'intérêt)."""
+    films, liens, noms = liens_a_voir(con, votes_min, aujourdhui, notes)
+    bonus = bonus or {}
     classes, portes = [], defaultdict(int)
     for l in sorted(films.values(), key=lambda l: (
-            -score(liens[l["tmdb_id"]]), -len(liens[l["tmdb_id"]]), l["titre"])):
+            -(score(liens[l["tmdb_id"]]) + bonus.get(l["tmdb_id"], 0)), -len(liens[l["tmdb_id"]]), l["titre"])):
         principaux = [p for *_, p in _principaux(liens[l["tmdb_id"]])]
         if not principaux or any(portes[p] >= PAR_PERSONNE for p in principaux):
             continue

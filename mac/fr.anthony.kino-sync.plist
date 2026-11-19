@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Kino : sync toutes les heures sur le Mac (Plex n'est joignable que d'ici).
+     Installation : cp mac/fr.anthony.kino-sync.plist ~/Library/LaunchAgents/
+                    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/fr.anthony.kino-sync.plist -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>fr.anthony.kino-sync</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/python3</string><string>-m</string><string>kino</string><string>sync</string>
+  </array>
+  <key>WorkingDirectory</key><string>/Users/anthony/Kino</string>
+  <key>StartInterval</key><integer>3600</integer>
+  <key>RunAtLoad</key><false/>
+  <key>LowPriorityIO</key><true/>
+  <key>Nice</key><integer>10</integer>
+  <key>StandardOutPath</key><string>/Users/anthony/Library/Logs/kino-sync.log</string>
+  <key>StandardErrorPath</key><string>/Users/anthony/Library/Logs/kino-sync.log</string>
+</dict>
+</plist>
