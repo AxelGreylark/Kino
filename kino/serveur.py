@@ -1,4 +1,5 @@
-"""Sert le site, note dans vus.tsv les films marqués vus depuis leur fiche, et transmet à
+"""Sert le site, note dans vus.tsv les films marqués vus depuis leur fiche (et dans
+pas_pour_moi.tsv, interesses.tsv ceux écartés ou qui m'intéressent), et transmet à
 Seerr les films demandés (la clé SEERR_CLE reste ici, jamais dans les pages).
 Tourne sur la mediabox, derrière tailscale serve :
 python3 -m kino.serveur --site /opt/kino/site --vus /opt/kino/vus.tsv"""
@@ -82,6 +83,22 @@ def decocher(config, vus, demande, lire=lire_json):
     return retire
 
 
+def basculer(config, chemin, demande):
+    """« Pas pour moi » (écarté des recommandations) ou « M'intéresse » (pèse en leur faveur) :
+    marque le film dans une liste et le retire de l'autre, ou l'en retire s'il faut annuler.
+    Renvoie True si le film est marqué."""
+    film = _identifiant(demande["film"])
+    liste, autre = ((config.pas_pour_moi, config.interesses) if chemin == "/pas-pour-moi"
+                    else (config.interesses, config.pas_pour_moi))
+    with VERROU:
+        if demande.get("annuler"):
+            retirer_des_ids(liste, film)
+            return False
+        noter_pas_vus(liste, [film])
+        retirer_des_ids(autre, film)
+    return True
+
+
 NOTES_PERMISES = {n / 2 for n in range(1, 11)}  # ½ à 5 étoiles
 
 
@@ -120,7 +137,8 @@ def gestionnaire(site, vus, config=None):
             if adresse.path == "/vus":  # ce qui est déjà coché, noté, écarté depuis la génération
                 return self.repondre({"vus": sorted({v["tmdb"] for v in liste_visionnages(vus)}),
                                       "notes": lire_notes(config.notes) if config else {},
-                                      "ecartes": sorted(lire_pas_vus(config.pas_pour_moi)) if config else []})
+                                      "ecartes": sorted(lire_pas_vus(config.pas_pour_moi)) if config else [],
+                                      "interesses": sorted(lire_pas_vus(config.interesses)) if config else []})
             if adresse.path == "/note" and config:
                 try:
                     film = _identifiant(parse_qs(adresse.query)["film"][0])
@@ -139,19 +157,13 @@ def gestionnaire(site, vus, config=None):
                 return self.send_error(502)
 
         def do_POST(self):
-            if self.path not in ("/vu", "/pas-vu", "/pas-vus", "/pas-pour-moi", "/seerr", "/note"):
+            if self.path not in ("/vu", "/pas-vu", "/pas-vus", "/pas-pour-moi", "/interesse", "/seerr", "/note"):
                 return self.send_error(404)
             try:
                 longueur = int(self.headers.get("Content-Length") or 0)
                 demande = json.loads(self.rfile.read(min(longueur, 10_000)))
-                if self.path == "/pas-pour-moi":  # {film, annuler?} : écarté des recommandations
-                    film = _identifiant(demande["film"])
-                    with VERROU:
-                        if demande.get("annuler"):
-                            retirer_des_ids(config.pas_pour_moi, film)
-                        else:
-                            noter_pas_vus(config.pas_pour_moi, [film])
-                    return self.repondre({"ecarte": not demande.get("annuler")})
+                if self.path in ("/pas-pour-moi", "/interesse"):  # {film, annuler?}
+                    return self.repondre({"marque": basculer(config, self.path, demande)})
                 if self.path == "/pas-vus":  # « aucun de ceux-là » sur la page Compléter
                     films = [_identifiant(i) for i in demande["films"]]
                     with VERROU:
@@ -190,6 +202,7 @@ def main():
     config.notes = str(Path(args.vus).with_name("notes.tsv"))
     config.pas_vus = str(Path(args.vus).with_name("pas_vus.tsv"))
     config.pas_pour_moi = str(Path(args.vus).with_name("pas_pour_moi.tsv"))
+    config.interesses = str(Path(args.vus).with_name("interesses.tsv"))
     if config.plex_jeton:
         open(config.marques_plex, "a").close()  # existe toujours : le sync le rapatrie
     ThreadingHTTPServer(("127.0.0.1", args.port), gestionnaire(args.site, args.vus, config)).serve_forever()

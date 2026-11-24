@@ -5,7 +5,7 @@ import json
 from datetime import date
 from pathlib import Path
 
-from . import distant, itunes, momo, requetes, site
+from . import distant, itunes, momo, requetes, site, telerama
 from .base import ouvrir
 from .catalogue import construire
 from .config import charger
@@ -79,7 +79,7 @@ def cmd_sync(con, config, args):
         visionnages=visionnages,
         notes=list(trakt_notes(config)) if avec_trakt else [],
         plex=plex, seuil=args.seuil, a_l_affiche=tmdb.a_l_affiche(), itunes=itunes.sorties(tmdb),
-        lus_momo=list(momo.lus_dans_momo(config.momo)),
+        lus_momo=list(momo.lus_dans_momo(config.momo)), lire_web=telerama.telecharger,
     )
     print(f"{tmdb.appels} appels à TMDB (le reste vient du cache)")
     if ignores:
@@ -90,14 +90,15 @@ def cmd_sync(con, config, args):
 
 def cmd_site(con, config, args):
     distant.rapatrier(config, [config.notes])  # notées depuis le site depuis le dernier sync
-    for liste in (config.pas_vus, config.pas_pour_moi):
+    for liste in (config.pas_vus, config.pas_pour_moi, config.interesses):
         try:
             distant.rapatrier(config, [liste])
         except SystemExit:
             pass  # rien d'écarté encore
     pages = site.generer(con, config.site, momo=momo.consacres(config.momo), lus=momo.lus_dans_momo(config.momo),
                          notes=lire_notes(config.notes),
-                         pas_vus=lire_pas_vus(config.pas_vus), refuses=lire_pas_vus(config.pas_pour_moi))
+                         pas_vus=lire_pas_vus(config.pas_vus), refuses=lire_pas_vus(config.pas_pour_moi),
+                         interesses=lire_pas_vus(config.interesses))
     distant.publier(config, config.site)
     print(f"Site : {pages} pages dans {config.site}/" + (f", publiées sur {config.distant}" if config.distant else ""))
 

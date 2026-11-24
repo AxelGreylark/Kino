@@ -5,6 +5,8 @@ calcule à la génération du site, à partir de notes.tsv et momo.json."""
 
 from collections import defaultdict
 
+from . import telerama
+
 # Une catégorie n'est crue qu'avec assez de notes : l'écart à ma moyenne est « tiré » vers 0
 # comme si RETENUE notes moyennes s'y ajoutaient.
 RETENUE = 4
@@ -13,6 +15,40 @@ PLAFOND = 6.0            # bonus (ou malus) d'affinité au plus
 BONUS_MOMO_FILM = 1.5    # le film a des articles qui lui sont consacrés dans Momo
 BONUS_MOMO_PERSONNE = 1.0  # une personne qui le relie à mes films a des articles dans Momo
 NOTE_REFUS = 2.0         # un film « pas pour moi » compte dans le profil comme un film noté 2/5
+NOTE_INTERET = 4.0       # un film qui m'intéresse, comme un film noté 4/5
+BONUS_INTERET_FILM = 3.0      # le film m'intéresse
+BONUS_INTERET_PERSONNE = 1.0  # une de ses personnes clés a fait un film qui m'intéresse
+BONUS_REALISATRICE = 1.0      # réalisé ou coréalisé par une femme (genre TMDB)
+MALUS_STUDIO = 1.0       # produit par un gros studio hollywoodien, ou budget d'au moins BLOCKBUSTER
+BLOCKBUSTER = 80_000_000  # dollars (Wikidata)
+STUDIOS_DEPUIS = 1970    # avant, tout Hollywood passait par les studios : pas de malus
+# Les majors et leurs marques grand public (noms TMDB) ; pas leurs filiales d'auteur (Searchlight,
+# Focus Features, Sony Pictures Classics).
+GROS_STUDIOS = {
+    "Warner Bros. Pictures", "Warner Bros. Animation", "New Line Cinema", "DC Films", "DC Studios",
+    "Universal Pictures", "Illumination", "DreamWorks Pictures", "DreamWorks Animation",
+    "Columbia Pictures", "Sony Pictures Animation", "Paramount Pictures", "Paramount Animation",
+    "20th Century Fox", "20th Century Studios", "TSG Entertainment", "Walt Disney Pictures",
+    "Walt Disney Productions", "Walt Disney Animation Studios", "Pixar", "Marvel Studios",
+    "Lucasfilm Ltd.", "Touchstone Pictures", "Metro-Goldwyn-Mayer", "Legendary Pictures",
+    "Village Roadshow Pictures", "Lionsgate",
+}
+BONUS_INDEPENDANT = 0.5  # produit ou distribué par une maison indépendante
+# Les mêmes maisons que catalogue.DISTRIBUTEURS_INDEPENDANTS, par leur nom TMDB : un film dont on a
+# lu la fiche compte même s'il n'est pas sorti dans les recherches par distributeur.
+INDEPENDANTS = {
+    "A24", "NEON", "Neon", "Annapurna Pictures", "Searchlight Pictures", "Fox Searchlight Pictures", "IFC Films",
+    "Magnolia Pictures", "MUBI", "Sony Pictures Classics", "Killer Films", "Kino Lorber", "Janus Films",
+    "Oscilloscope", "Strand Releasing", "Bleecker Street", "Roadside Attractions", "Film Movement",
+    "Music Box Films", "Cinereach", "Utopia", "Curzon Artificial Eye", "Les Films du Losange",
+    "Why Not Productions", "Haut et Court", "Les Films Pelléas", "CG Cinéma", "Memento Films International",
+    "Memento Films Distribution", "Le Pacte", "Pyramide Films", "Diaphana Films", "MK2 Productions",
+    "Rectangle Productions", "Chi-Fou-Mi Productions", "Les films du Worso", "Tessalit Productions",
+    "Celluloid Dreams", "Komplizen Film", "Lucky Red", "El Deseo", "Zentropa Entertainments",
+    "Element Pictures", "Film4 Productions", "Bitters End",
+}
+NOTE_REVU = 4.0          # un film revu sans note compte comme un film noté 4/5
+POIDS_AVIS_MIN = 0.1     # poids au plus bas du public ou de la critique dans q
 
 GENRES = {
     "28": "l'action", "12": "l'aventure", "16": "l'animation", "35": "la comédie", "80": "le policier",
@@ -81,17 +117,21 @@ def affinite(film, prof):
     return points, meilleur[1] if meilleur[0] > 0 else None
 
 
-def libelle(trait, prof):
-    """« le cinéma japonais, que tu notes 4,3 en moyenne »."""
+def nom_trait(trait):
+    """« le cinéma japonais », « le drame », « le thème « vengeance » »."""
     nature, valeur = trait
     if nature == "genre":
-        nom = GENRES[valeur]
-    elif nature == "langue":
-        nom = LANGUES.get(valeur, "ce cinéma")
-    elif nature == "decennie":
-        nom = f"le cinéma des années {str(valeur)[2:] if valeur < 2000 else valeur}"
-    else:
-        nom = f"le thème « {valeur} »"
+        return GENRES[valeur]
+    if nature == "langue":
+        return LANGUES.get(valeur, "ce cinéma")
+    if nature == "decennie":
+        return f"le cinéma des années {str(valeur)[2:] if valeur < 2000 else valeur}"
+    return f"le thème « {valeur} »"
+
+
+def libelle(trait, prof):
+    """« le cinéma japonais, que tu notes 4,3 en moyenne »."""
+    nom = nom_trait(trait)
     _, n, moyenne = prof[trait]
     return f"{nom}, que tu notes {moyenne:.1f}".replace(".", ",") + f" en moyenne sur {n} films"
 
@@ -101,6 +141,13 @@ def bonus_momo(film_id, personnes, momo_films, momo_personnes):
     consacrés, ou à une des personnes qui le relient à mes films."""
     return ((BONUS_MOMO_FILM if momo_films.get(film_id) else 0)
             + (BONUS_MOMO_PERSONNE if any(momo_personnes.get(p) for p in personnes) else 0))
+
+
+def bonus_interet(film_id, personnes, interesses, personnes_interet):
+    """Points pour un film que j'ai marqué « m'intéresse », ou fait par quelqu'un (poste clé)
+    d'un film qui m'intéresse."""
+    return ((BONUS_INTERET_FILM if film_id in interesses else 0)
+            + (BONUS_INTERET_PERSONNE if personnes_interet & set(personnes) else 0))
 
 
 # Qualité, indépendante de la notoriété : la note TMDB tirée vers la moyenne quand il y a peu
@@ -119,15 +166,70 @@ def note_tmdb_corrigee(film):
     return (votes * note + VOTES_DE_CONFIANCE * MOYENNE_TMDB) / (votes + VOTES_DE_CONFIANCE)
 
 
-def qualite(film, prix=0.0):
-    """Sur 10 : moyenne de la note TMDB corrigée et des critiques disponibles (Metacritic,
-    Rotten Tomatoes), plus un peu pour les prix (`prix` : poids des prix de festival)."""
-    mesures = [m for m in (note_tmdb_corrigee(film),
-                           film["metacritic"] / 10 if film.get("metacritic") else None,
-                           film["rotten"] / 10 if film.get("rotten") else None) if m is not None]
+def _critique(film):
+    """La critique sur 10 : moyenne de Metacritic et de Rotten Tomatoes, quand on les a."""
+    mesures = [film[c] / 10 for c in ("metacritic", "rotten") if film.get(c)]
+    return (sum(mesures) / len(mesures), len(mesures)) if mesures else (None, 0)
+
+
+def _telerama(film):
+    """La note de Télérama sur 10 (voir telerama.SUR_10), quand on l'a."""
+    return telerama.SUR_10.get(film.get("telerama"))
+
+
+def correlation(paires):
+    """Coefficient de Pearson de [(x, y)], ou None s'il y a trop peu de points ou aucune variation."""
+    if len(paires) < 10:
+        return None
+    n = len(paires)
+    mx, my = sum(x for x, _ in paires) / n, sum(y for _, y in paires) / n
+    sxy = sum((x - mx) * (y - my) for x, y in paires)
+    sx = sum((x - mx) ** 2 for x, _ in paires) ** .5
+    sy = sum((y - my) ** 2 for _, y in paires) ** .5
+    return sxy / (sx * sy) if sx and sy else None
+
+
+def poids_qualite(films, notes):
+    """(poids du public, de la critique américaine, de Télérama) dans q : à quel point mes notes
+    suivent chacun (corrélation, au moins POIDS_AVIS_MIN) ; None, poids d'origine, faute d'assez de
+    films notés. Télérama seul sans assez de films notés en commun : poids 1."""
+    def suivi(avis):
+        return correlation([(n, a) for i, n in notes.items() if (a := avis(films.get(i) or {})) is not None])
+    public, critique, tlr = suivi(note_tmdb_corrigee), suivi(lambda f: _critique(f)[0]), suivi(_telerama)
+    if public is None or critique is None:
+        return None
+    return max(public, POIDS_AVIS_MIN), max(critique, POIDS_AVIS_MIN), 1.0 if tlr is None else max(tlr, POIDS_AVIS_MIN)
+
+
+def qualite(film, prix=0.0, poids=None):
+    """Sur 10 : moyenne de la note TMDB corrigée (le public), de la critique américaine (Metacritic,
+    Rotten Tomatoes) et de Télérama, plus un peu pour les prix (`prix` : poids des prix de festival).
+    `poids` : (public, critique, Télérama), voir poids_qualite ; sans lui, chaque mesure compte pareil."""
+    public, (critique, n), tlr = note_tmdb_corrigee(film), _critique(film), _telerama(film)
+    w_public, w_critique, w_telerama = poids or (1, n, 1)
+    mesures = [(m, w) for m, w in ((public, w_public), (critique, w_critique), (tlr, w_telerama)) if m is not None]
     if not mesures:
         return None
-    return min(10.0, sum(mesures) / len(mesures) + 0.3 * prix)
+    return min(10.0, sum(m * w for m, w in mesures) / sum(w for _, w in mesures) + 0.3 * prix)
+
+
+def gros_studio(film):
+    """Un film de gros studio : produit par une major depuis STUDIOS_DEPUIS, ou au budget d'au
+    moins BLOCKBUSTER."""
+    if (film.get("budget") or 0) >= BLOCKBUSTER:
+        return True
+    return ((film.get("annee") or 0) >= STUDIOS_DEPUIS
+            and bool(set((film.get("studios") or "").split("|")) & GROS_STUDIOS))
+
+
+def independant(film):
+    return bool(film.get("independant")) or bool(set((film.get("studios") or "").split("|")) & INDEPENDANTS)
+
+
+def bonus_studio(film):
+    """G : un peu plus pour une maison indépendante, moins pour un gros studio."""
+    return ((BONUS_INDEPENDANT if independant(film) else 0.0)
+            - (MALUS_STUDIO if gros_studio(film) else 0.0))
 
 
 def bonus_qualite(q):

@@ -45,6 +45,11 @@ CREATE TABLE IF NOT EXISTS film (
     rotten         INTEGER,                    -- Rotten Tomatoes, % de critiques positives (Wikidata)
     metacritic     INTEGER,                    -- sur 100 (Wikidata)
     independant    INTEGER NOT NULL DEFAULT 0,
+    premier_film   INTEGER NOT NULL DEFAULT 0,  -- 1 : premier long métrage de son réalisateur
+    studios        TEXT,                       -- sociétés de production TMDB, séparées par |
+    telerama       INTEGER,                    -- note Télérama en T (4 Bravo … 0 Bof, −1 Hélas)
+    cahiers_annee  INTEGER,                    -- dans le top 10 des Cahiers du cinéma de cette année
+    cahiers_rang   INTEGER,                    -- à ce rang (1 à 10)
     mots_cles      TEXT,                       -- mots-clés TMDB (en anglais), séparés par |
     recompense     TEXT,
     selection      TEXT,                       -- festivals où le film a été sélectionné, séparés par « · »                       -- prix de festival, séparés par « · » (Wikidata)  -- cinéma indépendant (mot-clé ou distributeur TMDB)
@@ -67,6 +72,7 @@ CREATE TABLE IF NOT EXISTS personne (
     bio_source    TEXT,                    -- page Wikipédia d'où vient la biographie
     wikidata      TEXT,
     photo         TEXT,
+    genre         INTEGER,                 -- TMDB : 0 inconnu, 1 femme, 2 homme, 3 non binaire
     filmographie  INTEGER NOT NULL DEFAULT 0  -- 1 : toute sa filmographie est dans la base
 );
 CREATE TABLE IF NOT EXISTS credit (

@@ -99,8 +99,9 @@ Brouillon de l'interface, avant l'app SwiftUI : un site statique régénéré à
   écarte pour de bon (`pas_vus.tsv`).
 - **À noter** : les films vus sans note, à noter d'un toucher. Les notes
   (`notes.tsv`, jamais dans la base) partent aussi dans Plex et pèsent dans les liens :
-  un film noté 5/5 compte 1,5, 1/5 compte 0,25, sans note 1.
-- **Tout juste disponible** : les sorties récentes des classements iTunes France
+  un film noté 5/5 compte 1,5, sans note 1 ; noté 2/5 ou moins, il compte contre (−0,5, −1)
+  et éloigne des autres films de ses personnes.
+- **Nouveautés VOD** : les sorties récentes des classements iTunes France
   reliées à tes films.
 - **Dans Momo** : sur la fiche d'un film ou d'une personne, les articles de la
   bibliothèque Momo qui lui sont consacrés, ouverts dans l'app par un lien `feuillet://`.
@@ -117,7 +118,7 @@ de Dis Momo (`MOMO_INDEX`, `~/momo-rag/index.sqlite` par défaut) propose :
 Ensuite, il trie toute la bibliothèque : cinéma ou pas (l'adresse suffit pour les
 rubriques cinéma du Monde et du NYT, Gemma lit titre et résumé des autres), puis relève
 dans les articles de cinéma les films qu'ils recommandent ou analysent favorablement,
-retrouvés sur TMDB par titre et année. Ils forment la rubrique **Lu dans Momo** de
+retrouvés sur TMDB par titre et année. Ils forment la rubrique **Le web en parle** de
 l'accueil, et la fiche du film cite l'article.
 
 Le modèle local (`MOMO_MODELE`, `gemma4:26b-mlx` par défaut) lit chaque article

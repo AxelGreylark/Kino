@@ -2,22 +2,47 @@
 
 from datetime import date
 
-from . import requetes, wikidata, wikipedia
+from . import cahiers, requetes, telerama, wikidata, wikipedia
 from .sources import lire_notes
 from .base import POSTES_CLES, ROLES_CLES, vider_catalogue
-from .requetes import GENRES_ECARTES, LONG_METRAGE
+from .requetes import ANIMATION, GENRES_ECARTES, LONG_METRAGE
 
 # Films à voir qui reçoivent une bande-annonce, en plus des films vus et en salle.
 A_VOIR_AVEC_BANDE_ANNONCE = 300
-# Cinéma indépendant, pour la page Compléter : le mot-clé TMDB « independent film », et les
-# distributeurs A24, NEON, Annapurna, Searchlight (et Fox Searchlight), IFC Films, Magnolia,
-# MUBI, Sony Pictures Classics, Killer Films. Pas Focus Features : trop de films grand public.
+# Cinéma indépendant (bonus G, page Compléter) : le mot-clé TMDB « independent film », et les
+# maisons d'interets.INDEPENDANTS, par familles (chacune a ses PAGES_INDEPENDANTS pages, sinon
+# les plus votées couvriraient les autres). Pas Focus Features : trop de films grand public.
 MOT_CLE_INDEPENDANT = "281237"
-DISTRIBUTEURS_INDEPENDANTS = "41077|90733|13184|127929|43|307|1030|204957|58|1422"
+DISTRIBUTEURS_INDEPENDANTS = (
+    # A24, NEON, Annapurna, Searchlight, Fox Searchlight, IFC Films, Magnolia, MUBI, Sony Pictures Classics, Killer Films
+    "41077|90733|13184|127929|43|307|1030|204957|58|1422",
+    # Kino Lorber, Janus, Oscilloscope, Strand, Bleecker Street, Roadside, Film Movement, Music Box, Cinereach, Utopia, Curzon
+    "39134|533|4748|3923|167986|911|6685|258623|12219|149330|182698",
+    # Les Films du Losange, Why Not, Haut et Court, Pelléas, CG Cinéma, Memento, Le Pacte, Pyramide, Diaphana, MK2,
+    # Rectangle, Chi-Fou-Mi, Worso, Tessalit, Celluloid Dreams, Komplizen, Lucky Red, El Deseo, Zentropa, Element,
+    # Film4, Bitters End
+    "223|729|726|12389|51696|10949|5125|2652|744|187078|2700|34780|7395|858|860|1618|779|49|76|3353|6705|4667",
+)
+# Hors de ma bulle : les films les mieux notés de chaque cinéma non anglophone et de chaque décennie
+# d'avant 1980, avec leur générique complet (« Réalisé par… » sur les cartes).
+LANGUES_DECOUVERTE = ("fr", "ja", "ko", "it", "es", "de", "zh", "cn", "pt", "sv", "da", "no", "fi", "ru", "pl",
+                      "fa", "hi", "th", "tr", "el", "ro", "hu", "cs", "nl", "ar")
+PAGES_PAR_LANGUE = 2
+DECENNIES_DECOUVERTE = range(1920, 1980, 10)
+PAGES_PAR_DECENNIE = 3
+DECOUVERTE_VOTES = 300  # assez de votes pour qu'une poignée de fans ne fasse pas la note
+DECOUVERTE_VOTES_LANGUE = {"hi": 1000, "tr": 1000}  # langues où les fans gonflent les notes TMDB
+# Premiers films (rubrique « Nouveaux cinéastes ») : parmi les films récents assez bien notés, ceux
+# dont aucun réalisateur n'avait signé de long métrage avant.
+PREMIERS_ANS = 10
+PREMIERS_VOTES = 50
+PREMIERS_NOTE = 6.5
+PREMIERS_CANDIDATS = 800
 PAGES_INDEPENDANTS = 15  # 20 films par page, les plus votés d'abord
 
 # Films à voir dont on lit la fiche pour connaître la durée, et écarter les courts métrages.
 A_VOIR_AVEC_DUREE = 500
+NOTE_AIMEE = 4  # sur 5 : un film aimé, dont on charge la filmographie du réalisateur
 BIEN_NOTE = 6.8  # note TMDB au-dessus de laquelle on lit aussi la durée (pépites, découvertes)
 
 
@@ -74,8 +99,9 @@ def _film(con, f, complet):
 
 def _personne(con, p):
     con.execute(
-        "INSERT OR IGNORE INTO personne (tmdb_id, nom, metier, photo) VALUES (?, ?, ?, ?)",
-        (p["id"], p.get("name") or f"Personne {p['id']}", p.get("known_for_department"), p.get("profile_path")),
+        "INSERT OR IGNORE INTO personne (tmdb_id, nom, metier, photo, genre) VALUES (?, ?, ?, ?, ?)",
+        (p["id"], p.get("name") or f"Personne {p['id']}", p.get("known_for_department"), p.get("profile_path"),
+         p.get("gender")),
     )
 
 
@@ -112,11 +138,11 @@ def _generique(con, f):
 def _filmographie(con, p):
     con.execute(
         """UPDATE personne SET imdb_id=?, nom=?, metier=?, naissance=?, deces=?, lieu=?,
-               biographie=?, photo=?, wikidata=?, filmographie=1 WHERE tmdb_id=?""",
+               biographie=?, photo=?, wikidata=?, genre=COALESCE(?, genre), filmographie=1 WHERE tmdb_id=?""",
         (
             p.get("imdb_id"), p.get("name"), p.get("known_for_department"), p.get("birthday"),
             p.get("deathday"), p.get("place_of_birth"), p.get("biography") or None,
-            p.get("profile_path"), (p.get("external_ids") or {}).get("wikidata_id"), p["id"],
+            p.get("profile_path"), (p.get("external_ids") or {}).get("wikidata_id"), p.get("gender"), p["id"],
         ),
     )
     films = p.get("movie_credits") or {}
@@ -142,7 +168,7 @@ def choisir_bande_annonce(videos, langue_originale=None):
 
 
 def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_affiche=(), itunes=(),
-               lus_momo=(), journal=print):
+               lus_momo=(), journal=print, lire_web=None):
     """Vide puis remplit le catalogue. Renvoie les titres laissés de côté."""
     ignores = []
     vus = {}      # tmdb_id -> {(date, source)}
@@ -196,6 +222,16 @@ def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_a
             _generique(con, f)
             con.execute("UPDATE film SET itunes = ? WHERE tmdb_id = ?", (lien, tmdb_id))
 
+    # Films de mon Plex pas encore vus : fiche et générique complets, pour « Ce soir » (durée,
+    # liens avec mes films, studios) comme pour le reste.
+    plex_a_voir = [i for i in dans_plex if i not in vus]
+    tmdb.precharger([tmdb.demande_film(i) for i in plex_a_voir])
+    for tmdb_id in plex_a_voir:
+        f = tmdb.film(tmdb_id)
+        if f:
+            _film(con, f, complet=True)
+            _generique(con, f)
+
     # Films recommandés par mes articles de cinéma (Momo) : générique complet aussi.
     lus = [i for i in lus_momo if i not in vus]
     tmdb.precharger([tmdb.demande_film(i) for i in lus])
@@ -232,6 +268,24 @@ def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_a
         )
     ]
     journal(f"{len(recurrents)} personnes reviennent dans au moins {seuil} films : filmographies")
+    # Et les réalisatrices des films au générique complet (vus, en salle, nouveautés iTunes, lus
+    # dans Momo) : sans leurs filmographies, trop peu de films de femmes à proposer (rubrique
+    # « Réalisés par des femmes »).
+    deja = set(recurrents)
+    realisatrices = [l["personne_id"] for l in con.execute(
+        """SELECT DISTINCT c.personne_id FROM credit c JOIN film f ON f.tmdb_id = c.film_id AND f.complet = 1
+           JOIN personne p ON p.tmdb_id = c.personne_id WHERE c.poste = 'Director' AND p.genre = 1""")
+        if l["personne_id"] not in deja]
+    journal(f"{len(realisatrices)} réalisatrices de plus : filmographies")
+    recurrents += realisatrices
+    # Et les cinéastes d'un seul de mes films, si je l'ai aimé (NOTE_AIMEE) : leurs autres films.
+    deja = set(recurrents)
+    aimes = [i for i, note in lire_notes(config.notes).items() if note >= NOTE_AIMEE]
+    cineastes = list(dict.fromkeys(l["personne_id"] for l in con.execute(
+        f"""SELECT DISTINCT c.personne_id FROM credit c JOIN vu USING (film_id) WHERE c.poste = 'Director'
+            AND c.film_id IN ({",".join("?" * len(aimes))})""", aimes) if l["personne_id"] not in deja))
+    journal(f"{len(cineastes)} cinéastes d'un film aimé de plus : filmographies")
+    recurrents += cineastes
     tmdb.precharger([tmdb.demande_personne(i) for i in recurrents])
     for personne_id in recurrents:
         p = tmdb.personne(personne_id)
@@ -291,7 +345,7 @@ def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_a
                     )
 
     # Cinéma indépendant : ajouté au catalogue s'il n'y est pas, sans générique (non complet).
-    for filtre in ({"with_keywords": MOT_CLE_INDEPENDANT}, {"with_companies": DISTRIBUTEURS_INDEPENDANTS}):
+    for filtre in ({"with_keywords": MOT_CLE_INDEPENDANT}, *({"with_companies": d} for d in DISTRIBUTEURS_INDEPENDANTS)):
         demandes = [("/discover/movie", {**filtre, "sort_by": "vote_count.desc", "vote_count.gte": 100,
                                          "language": config.langue or "fr-FR", "page": page})
                     for page in range(1, PAGES_INDEPENDANTS + 1)]
@@ -300,6 +354,26 @@ def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_a
             for f in (tmdb.obtenir(chemin, **params) or {}).get("results") or []:
                 _film(con, f, complet=False)
                 con.execute("UPDATE film SET independant = 1 WHERE tmdb_id = ?", (f["id"],))
+
+    # Hors de ma bulle : les mieux notés par langue et par décennie, fiche et générique complets.
+    filtres = ([{"with_original_language": l, "page": page, "vote_count.gte": DECOUVERTE_VOTES_LANGUE.get(l, DECOUVERTE_VOTES)}
+                for l in LANGUES_DECOUVERTE for page in range(1, PAGES_PAR_LANGUE + 1)]
+               + [{"primary_release_date.gte": f"{a}-01-01", "primary_release_date.lte": f"{a + 9}-12-31", "page": page,
+                   "vote_count.gte": DECOUVERTE_VOTES}
+                  for a in DECENNIES_DECOUVERTE for page in range(1, PAGES_PAR_DECENNIE + 1)])
+    demandes = [("/discover/movie", {**filtre, "sort_by": "vote_average.desc", "language": config.langue or "fr-FR"})
+                for filtre in filtres]
+    tmdb.precharger(demandes)
+    complets = {i for (i,) in con.execute("SELECT tmdb_id FROM film WHERE complet = 1")}
+    decouvertes = list(dict.fromkeys(f["id"] for chemin, params in demandes
+                                     for f in (tmdb.obtenir(chemin, **params) or {}).get("results") or []
+                                     if f["id"] not in complets))
+    journal(f"{len(decouvertes)} films hors de ta bulle (cinémas non anglophones, classiques)")
+    tmdb.precharger([tmdb.demande_film(i) for i in decouvertes])
+    for i in decouvertes:
+        if f := tmdb.film(i):
+            _film(con, f, complet=True)
+            _generique(con, f)
 
     # Films primés en festival : ajoutés au catalogue s'ils n'y sont pas (fiche TMDB, sans générique).
     primes = wikidata.primes(tmdb, journal=journal)
@@ -313,9 +387,47 @@ def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_a
             _film(con, f, complet=False)
             con.execute("UPDATE film SET duree = ? WHERE tmdb_id = ?", (f.get("runtime"), i))
         con.execute("UPDATE film SET recompense = ? WHERE tmdb_id = ?", (" · ".join(prix), i))
-    # Sélections en festival : seulement pour les films déjà au catalogue.
+    # Films sélectionnés en festival : ajoutés de même (pépites, films hors de mes habitudes).
+    selections = wikidata.selections(tmdb, journal=journal)
+    connus = {i for (i,) in con.execute("SELECT tmdb_id FROM film")}
+    tmdb.precharger([tmdb.demande_film(i) for i in selections if i not in connus])
+    for i in selections:
+        if i not in connus and (f := tmdb.film(i)):
+            _film(con, f, complet=False)
+            con.execute("UPDATE film SET duree = ? WHERE tmdb_id = ?", (f.get("runtime"), i))
     con.executemany("UPDATE film SET selection = ? WHERE tmdb_id = ?",
-                    [(" · ".join(f), i) for i, f in wikidata.selections(tmdb, journal=journal).items()])
+                    [(" · ".join(f), i) for i, f in selections.items()])
+
+    # Notes de Télérama et top 10 des Cahiers (lire_web : None, on s'en passe). Les films notés au moins
+    # telerama.AJOUTER_DES absents du catalogue y entrent, fiche et générique complets.
+    if lire_web:
+        critiques = telerama.notes(tmdb, lire=lire_web, journal=journal)
+        notes_t, manques = telerama.rapprocher(con, critiques)
+        ajoutes = 0
+        for critique, i in telerama.chercher_tous(tmdb, [m for m in manques if m[3] >= telerama.AJOUTER_DES]).items():
+            if f := tmdb.film(i):
+                if i not in notes_t:
+                    _film(con, f, complet=True)
+                    _generique(con, f)
+                    ajoutes += 1
+                notes_t[i] = max(notes_t.get(i, -2), critique[3])
+        con.executemany("UPDATE film SET telerama = ? WHERE tmdb_id = ?", [(t, i) for i, t in notes_t.items()])
+        journal(f"Télérama : {len(critiques)} critiques, {len(notes_t)} films notés dont {ajoutes} ajoutés")
+
+        # Top 10 des Cahiers du cinéma : même rapprochement, les films absents cherchés de même.
+        # Rang et année tiennent dans une valeur (cahiers.valeur) dont la plus haute est le
+        # meilleur rang, pour qu'un film cité deux fois garde le meilleur.
+        tops = [(t, r, annee, cahiers.valeur(annee, rang))
+                for t, r, annee, rang in cahiers.classements(tmdb, lire=lire_web, journal=journal)]
+        places, manques = telerama.rapprocher(con, tops, reprises=False)  # les sorties de l'année seulement
+        for critique, i in telerama.chercher_tous(tmdb, manques).items():
+            if (f := tmdb.film(i)) and i not in places:
+                _film(con, f, complet=True)
+                _generique(con, f)
+            places[i] = max(places.get(i, 0), critique[3])
+        con.executemany("UPDATE film SET cahiers_annee = ?, cahiers_rang = ? WHERE tmdb_id = ?",
+                        [(*cahiers.annee_rang(v), i) for i, v in places.items()])
+        journal(f"Cahiers du cinéma : {len(tops)} films dans les top 10, {len(places)} retrouvés")
 
     # Durée des films les mieux reliés : les filmographies ne la donnent pas, et sans elle un
     # court métrage passerait pour un film à voir. Deux tours, les courts écartés laissant
@@ -339,8 +451,8 @@ def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_a
         sans_duree = [f["id"] for f in requetes.a_voir(con, limite=A_VOIR_AVEC_DUREE, notes=lire_notes(config.notes))
                       if con.execute("SELECT duree IS NULL FROM film WHERE tmdb_id = ?", (f["id"],)).fetchone()[0]]
         sans_duree += bien_notes if tour == 0 else []
-        sans_duree += [i for i in dans_plex if tour == 0 and con.execute(  # pour « Ce soir »
-            "SELECT duree IS NULL FROM film WHERE tmdb_id = ?", (i,)).fetchone() == (1,)]
+        sans_duree += [i for i in dans_plex if tour == 0 and tuple(con.execute(  # pour « Ce soir »
+            "SELECT duree IS NULL FROM film WHERE tmdb_id = ?", (i,)).fetchone() or (0,)) == (1,)]
         if tour == 0:  # les films de mes réalisateurs suivis, pour « Leur chef-d'œuvre qui te manque »
             sans_duree += [i for (i,) in con.execute("""
                 SELECT DISTINCT c.film_id FROM credit c JOIN film f ON f.tmdb_id = c.film_id
@@ -350,6 +462,44 @@ def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_a
         tmdb.precharger([tmdb.demande_film(i) for i in sans_duree])
         for i in sans_duree:
             con.execute("UPDATE film SET duree = ? WHERE tmdb_id = ?", ((tmdb.film(i) or {}).get("runtime"), i))
+
+    # Sociétés de production, pour reconnaître les gros studios : de tous les films dont on a lu
+    # la fiche (une durée connue le dit), sans nouvel appel, la fiche étant dans le cache.
+    lus = [i for (i,) in con.execute("SELECT tmdb_id FROM film WHERE duree IS NOT NULL OR complet = 1")]
+    con.executemany("UPDATE film SET studios = ? WHERE tmdb_id = ?",
+                    [("|".join(s["name"] for s in (tmdb.film(i) or {}).get("production_companies") or []) or None, i)
+                     for i in lus])
+
+    # Premiers films : fiche et générique complets, puis la filmographie de chaque réalisateur
+    # (cache) ; un film d'avant de plus de LONG_METRAGE minutes, et ce n'est pas un premier film.
+    aujourdhui = date.today()
+    depuis = aujourdhui.replace(year=aujourdhui.year - PREMIERS_ANS).isoformat()
+    ecartes = " AND ".join(f"',' || COALESCE(genres, '') || ',' NOT LIKE '%,{g},%'" for g in (*GENRES_ECARTES, ANIMATION))
+    candidats = [i for (i,) in con.execute(
+        f"""SELECT tmdb_id FROM film WHERE date_sortie BETWEEN ? AND ? AND votes >= ? AND note >= ?
+            AND COALESCE(duree, ?) >= ? AND {ecartes} AND tmdb_id NOT IN (SELECT film_id FROM visionnage)
+            ORDER BY votes DESC LIMIT ?""",
+        (depuis, aujourdhui.isoformat(), PREMIERS_VOTES, PREMIERS_NOTE, LONG_METRAGE, LONG_METRAGE, PREMIERS_CANDIDATS))]
+    tmdb.precharger([tmdb.demande_film(i) for i in candidats])
+    fiches = {i: f for i in candidats if (f := tmdb.film(i))}
+    realisateurs = {i: [c["id"] for c in (f.get("credits") or {}).get("crew") or [] if c.get("job") == "Director"]
+                    for i, f in fiches.items()}
+    tmdb.precharger([tmdb.demande_personne(p) for ps in realisateurs.values() for p in ps])
+
+    def long_avant(p, sortie):
+        avant = sorted((c for c in ((tmdb.personne(p) or {}).get("movie_credits") or {}).get("crew") or []
+                        if c.get("job") == "Director" and (c.get("release_date") or "9") < sortie
+                        and not set(c.get("genre_ids") or []) & set(GENRES_ECARTES)), key=lambda c: c["release_date"])
+        return any(((tmdb.film(c["id"]) or {}).get("runtime") or 0) >= LONG_METRAGE for c in avant)
+
+    premiers = 0
+    for i, f in fiches.items():
+        if realisateurs[i] and not any(long_avant(p, f.get("release_date") or "") for p in realisateurs[i]):
+            _film(con, f, complet=True)
+            _generique(con, f)
+            con.execute("UPDATE film SET premier_film = 1 WHERE tmdb_id = ?", (i,))
+            premiers += 1
+    journal(f"{premiers} premiers films parmi {len(fiches)} films récents")
 
     # Mots-clés TMDB des films vus et des mieux reliés : ils servent au profil de mes goûts
     # (voir interets.py).

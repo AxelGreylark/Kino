@@ -4,7 +4,7 @@ réglage change."""
 
 from html import escape
 
-from . import interets, itunes, requetes, site, wikidata
+from . import cahiers, catalogue, interets, itunes, requetes, site, telerama, wikidata
 from .base import ROLES_CLES
 from .requetes import POIDS_NOTES, POIDS_POSTES, poste_fr
 
@@ -28,21 +28,22 @@ def _clair(texte):
 
 
 def _parts(d, i):
-    """Les cinq ingrédients du score d'un film."""
+    """Les huit ingrédients du score d'un film."""
     f = d.films[i]
     liens = requetes._principaux(d.liens.get(i, []))
     prix = site._poids_prix(f)
-    q = interets.qualite(f, prix)
+    q = interets.qualite(f, prix, d.poids_qualite)
     a, trait = interets.affinite(f, d.profil)
     return {"liens": liens, "L": requetes.score(d.liens.get(i, [])), "A": a, "trait": trait, "q": q,
             "Q": interets.bonus_qualite(q), "P": prix,
-            "M": interets.bonus_momo(i, [p for *_, p in liens], d.momo_films, d.momo_personnes)}
+            "M": interets.bonus_momo(i, [p for *_, p in liens], d.momo_films, d.momo_personnes),
+            "E": d.bonus_interet(i), "F": d.bonus_realisatrice(i), "G": d.bonus_studio(i)}
 
 
 def _ligne(d, i):
     x = _parts(d, i)
-    cellules = "".join(f"<td>{_n(x[k], 2)}</td>" for k in ("L", "A", "Q", "P", "M"))
-    return f"<tr><td>{site._lien_film(d, i)}</td>{cellules}<td><b>{_n(sum(x[k] for k in 'LAQPM'), 2)}</b></td></tr>"
+    cellules = "".join(f"<td>{_n(x[k], 2)}</td>" for k in "LAQPMEFG")
+    return f"<tr><td>{site._lien_film(d, i)}</td>{cellules}<td><b>{_n(sum(x[k] for k in 'LAQPMEFG'), 2)}</b></td></tr>"
 
 
 def page(d):
@@ -50,6 +51,7 @@ def page(d):
     x = _parts(d, exemple) if exemple else None
     f = d.films.get(exemple, {})
     moyenne = sum(d.notes.values()) / len(d.notes) if d.notes else 0
+    w_public, w_critique, w_telerama = d.poids_qualite or (1, 2, 1)
 
     poids = {}
     for p, v in POIDS_POSTES.items():
@@ -72,6 +74,7 @@ def page(d):
                 f"{_n(interets.note_tmdb_corrigee(f), 2)}"
                 + (f" ; Metacritic {f['metacritic']}" if f.get("metacritic") else "")
                 + (f" ; Rotten Tomatoes {f['rotten']} %" if f.get("rotten") else "")
+                + (f" ; Télérama {telerama.LIBELLES[f['telerama']]}" if f.get("telerama") is not None else "")
                 + f" → q = {_n(x['q'], 2)} → Q = {_n(interets.POIDS_QUALITE)} × ({_n(x['q'], 2)} − "
                   f"{_n(interets.QUALITE_NEUTRE)}) = <b>{_n(x['Q'], 2)}</b></p>")
     prime = max((i for i in d.scores if " · " in (d.films[i].get("recompense") or "")),
@@ -84,21 +87,35 @@ def page(d):
     exemples = [i for i in dict.fromkeys((exemple, pepite, ailleurs)) if i]
 
     rubriques = [
-        ("Films qui pourraient te plaire", "L > 0", "S"),
-        ("Déjà sur ton Plex", "L > 0, dans Plex", "S"),
+        ("Films qui pourraient te plaire", "L > 0 ; hors de Plex", "S"),
         ("À l'affiche", f"nouveauté en salle (ni ressortie ni avant-première) ; {site.RECOS} films + 1 pépite + 1 hors de tes "
                         f"habitudes ; L (sans les compositeurs) ≥ {_n(site.EN_SALLE_LIEN_MIN)}, ou un réalisateur ou "
                         f"scénariste connu avec A ≥ 0 ; jamais A < {_n(site.AFFINITE_MIN)}",
          f"S + fraîcheur ({_n(site.FRAICHEUR)} à la sortie, 0 après {site.FRAICHEUR_JOURS} j)"),
-        ("Tout juste disponible", f"top iTunes, sorti il y a moins de {itunes.RECENT} j", "hors franchise, puis L"),
+        ("Nouveautés VOD", f"top iTunes, sorti il y a moins de {itunes.RECENT} j", "hors franchise, puis L"),
         ("Films à venir", "pas sorti ; relié ou lu dans Momo", "hors franchise, puis L"),
-        ("Lu dans Momo", "cité ou recommandé par un article de cinéma", "article le plus récent"),
+        ("Le web en parle", "cité ou recommandé par un article de cinéma", "article le plus récent"),
+        ("Réalisés par des femmes", f"une réalisatrice au moins (genre TMDB) ; au moins {site.REALISATRICES_VOTES} votes, q ≥ {_n(site.REALISATRICES_QUALITE)}",
+         "S"),
         ("Pépites", f"{_n(site.PEPITE_VOTES[0])}–{_n(site.PEPITE_VOTES[1])} votes, q ≥ {_n(site.PEPITE_QUALITE)}, L > 0", "q"),
         ("Hors de tes habitudes", f"q ≥ {_n(site.HORS_ZONE_QUALITE)} ; langue vue < 3 fois ou genre < 5 ; écart ≥ 0",
          "q, +1,5 si L > 0"),
+        ("Nouveaux cinéastes", f"premier long métrage de son réalisateur, sorti depuis {catalogue.PREMIERS_ANS} ans ; "
+                               f"≥ {site.NOUVEAUX_VOTES} votes ; q ≥ {_n(site.NOUVEAUX_QUALITE)} ; A ≥ 0 ; ni animation ni Plex",
+         "S"),
+        ("Grands cinéastes à découvrir", f"réalisateur dont tu n'as vu aucun film, avec au moins {site.GRANDS_FILMS} films "
+                                         f"≥ {site.GRANDS_VOTES} votes et q ≥ {_n(site.GRANDS_QUALITE)} ; A ≥ 0 ; "
+                                         "ni animation, ni premier film, ni Plex ; un film par cinéaste", "S"),
+        ("Animation", f"film d'animation ; ≥ {site.ANIMATION_VOTES} votes ; q ≥ {_n(site.ANIMATION_QUALITE)} ; relié ou non ; "
+                      "hors de Plex", "S"),
+        ("Top 10 des Cahiers", f"dans un top 10 annuel de la rédaction des Cahiers du cinéma (depuis {cahiers.DEPUIS})", "S"),
+        ("Télérama a adoré", f"noté « Bravo » (4 T) par Télérama ; ≥ {site.TELERAMA_VOTES} votes", "S"),
+        ("Documentaires", f"documentaire ; ≥ {site.DOCUMENTAIRES_VOTES} votes ; q ≥ {_n(site.DOCUMENTAIRES_QUALITE)} ; "
+                          "relié ou non ; hors de Plex", "S"),
         ("Films cultes", f"recettes < {requetes.CULTE_RENTABLE} × budget ; RT ≥ {requetes.CULTE_ROTTEN} % ou MC ≥ "
                          f"{requetes.CULTE_METACRITIC} ; TMDB ≥ {_n(requetes.CULTE_NOTE)} ; L > 0", "S"),
-        ("Ce soir", f"dans ton Plex, {requetes.LONG_METRAGE} à {site.CE_SOIR_DUREE} min", "S"),
+        ("Ce soir", f"dans ton Plex, au moins {requetes.LONG_METRAGE} min ; durée maximale (1 h 45 par défaut) et genre "
+                    "choisis dans la page", "S"),
         ("Leur chef-d'œuvre qui te manque", "pour chaque réalisateur dont tu as vu 2 films : son meilleur film non vu",
          "q + 0,3 × √(films vus de lui)"),
         ("Premiers films", "1er long métrage d'un réalisateur suivi", "films vus de lui"),
@@ -109,23 +126,24 @@ def page(d):
     corps = f"""<article class=apropos>
 <h1>La recette</h1>
 <p class=sous-titre>Chaque film non vu reçoit un score S ; les rubriques filtrent et trient.</p>
-{_f("S = <b>L</b> + <b>A</b> + <b>Q</b> + <b>P</b> + <b>M</b>")}
-{_clair("Une recette à cinq ingrédients qu'on verse dans le même bol : <b>qui</b> a fait le film et que tu "
+{_f("S = <b>L</b> + <b>A</b> + <b>Q</b> + <b>P</b> + <b>M</b> + <b>E</b> + <b>F</b> + <b>G</b>")}
+{_clair("Une recette à huit ingrédients qu'on verse dans le même bol : <b>qui</b> a fait le film et que tu "
         "connais (L), <b>ce que tu aimes</b> d'habitude (A), <b>sa qualité</b> (Q), <b>ses médailles</b> (P), "
-        "et <b>ce qu'en disent tes lectures</b> (M). Plus le bol est plein, plus le film monte.")}
-<table class=calcul><tr><th>Aujourd'hui</th><th>L</th><th>A</th><th>Q</th><th>P</th><th>M</th><th>S</th></tr>
+        "<b>ce qu'en disent tes lectures</b> (M) et <b>tes envies</b> (E), et un coup de pouce aux <b>réalisatrices</b> (F) ; les <b>indépendants</b> gagnent un peu et les <b>gros studios</b> perdent un peu (G). Plus le bol est plein, plus le film monte.")}
+<table class=calcul><tr><th>Aujourd'hui</th><th>L</th><th>A</th><th>Q</th><th>P</th><th>M</th><th>E</th><th>F</th><th>G</th><th>S</th></tr>
 {"".join(_ligne(d, i) for i in exemples)}</table>
 <p class=discret>Ta première recommandation, ta première pépite, ton premier film hors de tes habitudes.</p>
 
 <h2>L · les personnes</h2>
-{_f("L = Σ<sub>3 personnes les plus fortes</sub> w(poste) × √( Σ<sub>tes films avec elle</sub> π(ta note) )")}
+{_f("L = Σ<sub>3 personnes les plus fortes</sub> w(poste) × √( Σ<sub>tes films avec elle</sub> π(ta note) ) − Σ<sub>personnes de films pas aimés</sub> w(poste) × √( −Σπ )")}
 <table class=calcul>{table_w}</table>
 <table class=calcul>{table_pi}</table>
-<p>Une personne compte si elle a fait au moins 2 de tes films (poste clé ou {ROLES_CLES} premiers rôles).
-Une saga = un film. √ : 16 films pèsent 2,8 fois 2 films, pas 8 fois.</p>
+<p>Une personne compte si elle a fait au moins 2 de tes films (poste clé ou {ROLES_CLES} premiers rôles), ou si elle a réalisé un seul de tes films et que tu l'as noté 4★ ou plus : ce film compte alors pour {_n(requetes.CINEASTE_AIME)} film. Quand la somme des π d'une personne est négative (ses films, tu ne les as pas aimés), elle retire des points au lieu d'en donner, même pour un seul film réalisé.
+Une saga = un film. √ : 16 films pèsent 2,8 fois 2 films, pas 8 fois. Un film revu sans note compte comme
+{_n(interets.NOTE_REVU)}★ (ici et dans A).</p>
 {_clair("Chaque personne que tu connais est un <b>pont</b> entre le film et toi. Le pont est plus solide si "
         "tu as vu beaucoup de ses films, et surtout si tu les as aimés : un film adoré (5★) vaut une fois et demie "
-        "un film neutre, un film raté (1★) un quart. Le poste compte aussi : le regard d'un réalisateur ou d'un chef "
+        "un film neutre ; un film raté (2★ ou moins) fait l'inverse et t'éloigne des autres films de ses auteurs. Le poste compte aussi : le regard d'un réalisateur ou d'un chef "
         "opérateur se retrouve plus d'un film à l'autre que celui d'un acteur. La racine carrée, c'est l'effet "
         "des amis qui recommandent : le premier convainc beaucoup, le dixième n'ajoute presque rien. On ne garde "
         "que les trois ponts les plus solides, pour qu'une même équipe ne gonfle pas le score à l'infini.")}
@@ -135,7 +153,7 @@ Une saga = un film. √ : 16 films pèsent 2,8 fois 2 films, pas 8 fois.</p>
 {_f(f"écart(t) = Σ (ta note − {_n(moyenne, 2)}) ÷ (n<sub>t</sub> + {interets.RETENUE})")}
 {_f(f"A = {_n(interets.POIDS_AFFINITE)} × [ moy(genres) + langue + ½ décennie + moy(3 thèmes) ],  borné à ±{_n(interets.PLAFOND)}")}
 <p>t = genre, langue, décennie ou thème TMDB ; n<sub>t</sub> = tes films notés qui l'ont ;
-{_n(moyenne, 2)} = ta moyenne. « Pas pour moi » compte comme {_n(interets.NOTE_REFUS)}★.</p>
+{_n(moyenne, 2)} = ta moyenne. « Pas pour moi » compte comme {_n(interets.NOTE_REFUS)}★, « M'intéresse » comme {_n(interets.NOTE_INTERET)}★.</p>
 {_clair("C'est ta <b>mémoire de spectateur</b>. Pour chaque genre, langue, décennie ou thème, on regarde si "
         "tu notes ces films au-dessus ou en dessous de ta moyenne habituelle. Le « + " + str(interets.RETENUE) + " » "
         "est une dose de prudence : un restaurant noté 5 étoiles par deux clients ne prouve pas grand-chose, "
@@ -146,7 +164,10 @@ Une saga = un film. √ : 16 films pèsent 2,8 fois 2 films, pas 8 fois.</p>
 
 <h2>Q · la qualité</h2>
 {_f(f"corrigée = (v × note + {interets.VOTES_DE_CONFIANCE} × {_n(interets.MOYENNE_TMDB)}) ÷ (v + {interets.VOTES_DE_CONFIANCE})")}
-{_f("q = moy(corrigée, Metacritic ÷ 10, Rotten Tomatoes ÷ 10) + 0,3 × P  (≤ 10)")}
+{_f(f"q = ( {_n(w_public, 2)} × corrigée + {_n(w_critique, 2)} × critique + {_n(w_telerama, 2)} × Télérama ) ÷ {_n(w_public + w_critique + w_telerama, 2)} + 0,3 × P  (≤ 10)")}
+<p>critique = moy(Metacritic ÷ 10, Rotten Tomatoes ÷ 10). Télérama : {", ".join(f"{telerama.LIBELLES[t]} {_n(v)}" for t, v in telerama.SUR_10.items())}.
+Une mesure absente ne compte pas. Les poids : à quel point tes notes suivent le public, la critique américaine et
+Télérama (corrélation, au moins {_n(interets.POIDS_AVIS_MIN)}){"" if d.poids_qualite else " ; faute d'assez de films notés, chaque mesure compte pareil"}.</p>
 {_f(f"Q = {_n(interets.POIDS_QUALITE)} × (q − {_n(interets.QUALITE_NEUTRE)})")}
 {_clair("On ajoute <b>" + str(interets.VOTES_DE_CONFIANCE) + " spectateurs moyens</b> dans la salle avant "
         "de lire la note. Si seulement dix personnes ont adoré le film, leur enthousiasme se dilue dans la foule ; "
@@ -156,7 +177,7 @@ Une saga = un film. √ : 16 films pèsent 2,8 fois 2 films, pas 8 fois.</p>
 {ex_q}
 
 <h2>P · les prix de festival</h2>
-{_f("P = meilleur prix + 0,5 × (nombre de prix − 1)   sinon   P = meilleure sélection")}
+{_f(f"P = meilleur prix + 0,5 × (nombre de prix − 1)   sinon   P = meilleure sélection ; + {_n(cahiers.POIDS)} si top 10 des Cahiers")}
 <p class=discret>Sélection sans prix : {" · ".join(f"{escape(nom)} {_n(v)}" for nom, v in wikidata.FESTIVALS.values())}.</p>
 <p class=discret>{" · ".join(f"{escape(nom)} {_n(v)}" for nom, v in sorted(wikidata.PRIX.values(), key=lambda e: -e[1]))}</p>
 {_clair("Comme un sportif : la <b>médaille la plus brillante</b> compte en entier (une Palme d'or vaut plus "
@@ -168,6 +189,25 @@ Une saga = un film. √ : 16 films pèsent 2,8 fois 2 films, pas 8 fois.</p>
 {_f(f"M = {_n(interets.BONUS_MOMO_FILM)} × [articles sur le film] + {_n(interets.BONUS_MOMO_PERSONNE)} × [articles sur une de ses personnes]")}
 {_clair("Le <b>bouche-à-oreille de tes lectures</b> : si un article que tu as gardé parle du film, ou de "
         "quelqu'un qui l'a fait, le film reçoit un petit coup de pouce. Les crochets valent 1 si c'est vrai, 0 sinon.")}
+
+<h2>E · tes envies</h2>
+{_f(f"E = {_n(interets.BONUS_INTERET_FILM)} × [le film t'intéresse] + {_n(interets.BONUS_INTERET_PERSONNE)} × [une de ses personnes clés a fait un film qui t'intéresse]")}
+{_clair("Ce que tu as <b>entouré</b> (page Envies, ou « M'intéresse » sur une fiche) remonte, et entraîne un peu "
+        "les autres films de ses réalisateurs et techniciens. Aucune demande n'est faite à Seerr.")}
+
+<h2>F · les réalisatrices</h2>
+{_f(f"F = {_n(interets.BONUS_REALISATRICE)} × [le film est réalisé ou coréalisé par une femme]")}
+{_clair("Les réalisatrices sont rares dans ce que tu as vu : ce <b>coup de pouce</b> "
+        "fait remonter les leurs, à la mesure d'un lien solide avec tes films. Le genre est celui que renseigne TMDB.")}
+
+<h2>G · indépendants et gros studios</h2>
+{_f(f"G = {_n(interets.BONUS_INDEPENDANT)} × [maison indépendante] − {_n(interets.MALUS_STUDIO)} × [produit par une major depuis {interets.STUDIOS_DEPUIS}, ou budget ≥ {interets.BLOCKBUSTER // 1_000_000} M$]")}
+<p class=discret>Indépendants : {escape(" · ".join(sorted(interets.INDEPENDANTS - {"Neon"})))}, et le mot-clé TMDB « independent film ».</p>
+<p class=discret>Gros studios : {escape(" · ".join(sorted(interets.GROS_STUDIOS)))}.</p>
+{_clair("Les majors hollywoodiennes et leurs marques grand public (pas leurs filiales d'auteur comme Searchlight "
+        "ou Focus Features) <b>reculent d'un cran</b> ; les maisons indépendantes, d'A24 aux Films du Losange, "
+        "<b>avancent d'un demi-cran</b>. Avant " + str(interets.STUDIOS_DEPUIS) + ", tout Hollywood passait par les studios : les "
+        "classiques n'y perdent rien.")}
 
 <h2>Filtres et diversité</h2>
 <p>Chaque rubrique : les {site.RECOS} meilleurs, puis la première pépite de la rubrique ({_n(site.PEPITE_VOTES[0])} à

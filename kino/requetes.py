@@ -26,6 +26,9 @@ GENRES_ECARTES = {99: "documentaire", 10770: "téléfilm"}
 # a-voir : seules les personnes les plus présentes d'un film comptent, pour qu'une
 # même équipe (réalisateur, compositeur, monteur, chef op…) ne s'additionne pas sans fin.
 LIENS_MAX = 3
+# Un réalisateur d'un seul de mes films relie quand même ses autres films, si je l'ai aimé (4★ au
+# moins) : à demi-poids, son film comptant pour CINEASTE_AIME de film.
+CINEASTE_AIME = 0.5
 # Une même personne ne porte pas plus de PAR_PERSONNE films de la liste a-voir :
 # le reste de sa filmographie est dans sa fiche (commande personne).
 PAR_PERSONNE = 3
@@ -68,8 +71,9 @@ def relie(poste_vu, anime_vu, poste, anime):
 
 
 # Ce que pèse un film vu selon ma note sur 5 (notes.tsv) ; sans note, 1. Les demi-étoiles
-# prennent la valeur du milieu.
-POIDS_NOTES = {1: 0.25, 2: 0.5, 3: 1.0, 4: 1.2, 5: 1.5}
+# prennent la valeur du milieu. Un film pas aimé (2★ ou moins) pèse contre : il éloigne des
+# autres films de ses personnes au lieu d'y mener.
+POIDS_NOTES = {1: -1.0, 2: -0.5, 3: 1.0, 4: 1.2, 5: 1.5}
 
 
 def poids_note(note):
@@ -104,7 +108,8 @@ def compter_pondere(vues, poste, anime):
     poids = {}
     for o, p, a, *w in vues:
         if relie(p, a, poste, anime):
-            poids[o] = max(poids.get(o, 0), w[0] if w else 1.0)
+            w = w[0] if w else 1.0
+            poids[o] = max(poids[o], w) if o in poids else w
     return sum(poids.values())
 
 
@@ -117,15 +122,22 @@ def _principaux(liens):
     """Les LIENS_MAX liens qui comptent pour un film, les plus forts d'abord.
     liens : [(n, poste, personne)] ou [(n, poste, personne, n pondéré par mes notes)] ;
     renvoie [(valeur, n, poste, personne)]. La valeur suit le compte pondéré quand il existe."""
-    valeurs = [(POIDS_POSTES.get(poste, 0) * math.sqrt(m[0] if m else n), n, poste, p) for n, poste, p, *m in liens]
+    valeurs = [(POIDS_POSTES.get(poste, 0) * math.sqrt(m[0] if m else n), n, poste, p)
+               for n, poste, p, *m in liens if (m[0] if m else n) > 0]
     return sorted((v for v in valeurs if v[0] > 0), reverse=True)[:LIENS_MAX]
+
+
+def malus(liens):
+    """Ce que retirent les personnes de films que je n'ai pas aimés (compte pondéré négatif),
+    sur la même échelle que les liens : poids du poste × racine du compte."""
+    return sum(POIDS_POSTES.get(poste, 0) * math.sqrt(-m[0]) for n, poste, p, *m in liens if m and m[0] < 0)
 
 
 def score(liens):
     """Rendement décroissant : une personne pèse la racine du nombre d'œuvres vues
     avec elle (16 films ne pèsent que 2,8 fois plus que 2), multipliée par le poids
-    de son poste ; trois personnes au plus."""
-    return sum(v for v, *_ in _principaux(liens))
+    de son poste ; trois personnes au plus. Moins le malus des personnes de films pas aimés."""
+    return sum(v for v, *_ in _principaux(liens)) - malus(liens)
 
 
 def poste_fr(poste):
@@ -246,11 +258,13 @@ def liens_a_voir(con, votes_min=20, aujourdhui=None, notes=None):
     for l in lignes:
         poste = poids_poste(l["postes"].split(","))
         vues_p, anime = vues.get(l["personne_id"], ()), est_anime(l["genres"])
-        n = compter(vues_p, poste, anime)
-        if n < 2:
+        n, pondere = compter(vues_p, poste, anime), compter_pondere(vues_p, poste, anime)
+        if n == 1 and poste == "Director" and (pondere >= poids_note(4) or pondere < 0):
+            pondere *= CINEASTE_AIME
+        elif n < 2:
             continue
         films[l["tmdb_id"]] = l
-        liens[l["tmdb_id"]].append((n, poste, l["personne_id"], compter_pondere(vues_p, poste, anime)))
+        liens[l["tmdb_id"]].append((n, poste, l["personne_id"], pondere))
         noms[l["personne_id"]] = l["nom"]
     return films, liens, noms
 

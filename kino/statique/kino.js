@@ -174,7 +174,7 @@ document.querySelectorAll(".noter:not(.mosaique-note)").forEach((bloc) => initNo
 
 // Compléter : cocher une affiche = vu, date inconnue ; puis les étoiles apparaissent dessous.
 (async function completer() {
-  const tuiles = document.querySelectorAll(".mosaique .tuile");
+  const tuiles = [...document.querySelectorAll(".mosaique .tuile")].filter((t) => t.querySelector(".cocher"));
   if (!tuiles.length) return;
   let deja = { vus: [], notes: {} };
   try { const r = await fetch("/vus"); if (r.ok) deja = await r.json(); } catch (e) {}
@@ -346,17 +346,63 @@ async function ecarter(film, annuler = false) {
 }
 document.querySelectorAll(".carte .pas-pour-moi").forEach((bouton) => bouton.addEventListener("click", async () => {
   const carte = bouton.closest(".carte");
-  try { await ecarter(Number(bouton.dataset.film)); carte.classList.add("ecartee"); setTimeout(() => carte.remove(), 300); }
+  try {
+    await ecarter(Number(bouton.dataset.film)); carte.classList.add("ecartee");
+    // Dans « Ce soir », la vue suivante qui passe les filtres prend la place.
+    setTimeout(() => { carte.remove(); document.querySelector(".filtres-ce-soir")?.dispatchEvent(new Event("change")); }, 300);
+  }
   catch (e) { bouton.textContent = "!"; }
 }));
-document.querySelectorAll(".pas-pour-moi-fiche").forEach((bouton) => bouton.addEventListener("click", async () => {
-  const annuler = bouton.dataset.ecarte === "oui";
-  try {
-    await ecarter(Number(bouton.dataset.film), annuler);
-    bouton.dataset.ecarte = annuler ? "" : "oui";
-    bouton.textContent = annuler ? "Pas pour moi" : "Écarté de tes recommandations · annuler";
-  } catch (e) { bouton.textContent = "Pas enregistré : le serveur ne répond pas."; }
-}));
+// Fiche : « M'intéresse » et « Pas pour moi » s'excluent (le serveur retire le film de l'autre liste).
+const LIBELLES = { "pas-pour-moi-fiche": ["Pas pour moi", "Écarté de tes recommandations · annuler"],
+                   "interesse-fiche": ["M’intéresse", "Dans tes envies · retirer"] };
+function etatFiche(bouton, oui) {
+  bouton.dataset.marque = oui ? "oui" : "";
+  bouton.textContent = LIBELLES[bouton.className][oui ? 1 : 0];
+}
+document.querySelectorAll(".pas-pour-moi-fiche, .interesse-fiche").forEach((bouton) => {
+  bouton.dataset.marque = bouton.dataset.marque || bouton.dataset.ecarte || "";
+  bouton.addEventListener("click", async () => {
+    const annuler = bouton.dataset.marque === "oui";
+    try {
+      const r = await fetch(bouton.className === "interesse-fiche" ? "/interesse" : "/pas-pour-moi", { method: "POST",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ film: Number(bouton.dataset.film), annuler }) });
+      if (!r.ok) throw new Error(r.status);
+      etatFiche(bouton, !annuler);
+      bouton.parentElement.querySelectorAll("button").forEach((b) => { if (b !== bouton && !annuler) etatFiche(b, false); });
+    } catch (e) { bouton.textContent = "Pas enregistré : le serveur ne répond pas."; }
+  });
+});
+
+// Envies : toucher une affiche l'entoure au crayon (m'intéresse), la toucher encore la retire.
+(async function envies() {
+  const tuiles = document.querySelectorAll(".tuile.envie");
+  if (!tuiles.length) return;
+  let deja = [];
+  try { const r = await fetch("/vus"); if (r.ok) deja = (await r.json()).interesses || []; } catch (e) {}
+  const marquer = (tuile, oui) => {
+    tuile.classList.toggle("interesse", oui);
+    tuile.querySelector(".interesser").setAttribute("aria-pressed", oui);
+  };
+  tuiles.forEach((tuile) => {
+    const film = Number(tuile.dataset.film);
+    if (deja.includes(film)) marquer(tuile, true);
+    tuile.querySelector(".interesser").addEventListener("click", async (ev) => {
+      const bouton = ev.currentTarget, oui = !tuile.classList.contains("interesse");
+      bouton.disabled = true;
+      try {
+        const r = await fetch("/interesse", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ film, annuler: !oui }) });
+        if (!r.ok) throw new Error(r.status);
+        marquer(tuile, oui);
+      } catch (e) {
+        tuile.classList.add("erreur");
+        setTimeout(() => tuile.classList.remove("erreur"), 1500);
+      }
+      bouton.disabled = false;
+    });
+  });
+})();
 // Écartés depuis la génération du site : cachés sans attendre le sync.
 fetch("/vus").then((r) => (r.ok ? r.json() : null)).then((j) => {
   const ecartes = new Set((j && j.ecartes) || []);
@@ -364,3 +410,73 @@ fetch("/vus").then((r) => (r.ok ? r.json() : null)).then((j) => {
     if (ecartes.has(Number(b.dataset.film))) b.closest(".carte").remove();
   });
 }).catch(() => {});
+
+// « Ce soir » : n'affiche que les RUBRIQUE premières vues (déjà classées) qui passent la durée et le
+// genre et l'époque choisis ; la première est entourée au crayon. Le choix est retenu sur cet appareil.
+(function ceSoir() {
+  const form = document.querySelector(".filtres-ce-soir"), bande = document.querySelector(".rangee.bande");
+  if (!form || !bande) return;
+  const vide = document.querySelector(".ce-soir-vide"), RUBRIQUE = 5;
+  try { const r = JSON.parse(localStorage.getItem("ce-soir") || "{}");
+        for (const [k, v] of Object.entries(r)) if (form.elements[k] && [...form.elements[k].options].some((o) => o.value === v)) form.elements[k].value = v;
+  } catch (e) {}
+  function appliquer() {
+    const [court, long] = form.elements.duree.value.split("-").map(Number), genre = form.elements.genre.value;
+    const [de, a] = (form.elements.epoque.value || "0-9999").split("-").map(Number);
+    let n = 0;
+    bande.querySelectorAll(".vue-film").forEach((vue) => {
+      const duree = Number(vue.dataset.duree);
+      const ok = n < RUBRIQUE && duree >= court && duree <= long && (!genre || vue.dataset.genres.split(",").includes(genre))
+        && Number(vue.dataset.annee) >= de && Number(vue.dataset.annee) <= a;
+      vue.hidden = !ok; vue.classList.toggle("elu", ok && n === 0);
+      if (ok) n++;
+    });
+    bande.hidden = n === 0; vide.hidden = n > 0;
+    try { localStorage.setItem("ce-soir", JSON.stringify({ duree: form.elements.duree.value, genre, epoque: form.elements.epoque.value })); } catch (e) {}
+  }
+  form.addEventListener("change", appliquer);
+  appliquer();
+})();
+
+// Historique : filtre les films vus par genre, décennie et note ; les notes données depuis la
+// génération sont relues sur le serveur. Le choix est retenu sur cet appareil.
+(async function historique() {
+  const form = document.querySelector(".filtres-historique");
+  if (!form) return;
+  const tuiles = document.querySelectorAll(".vu-historique"), vide = document.querySelector(".ce-soir-vide");
+  const compte = document.querySelector(".compte");
+  try { const r = JSON.parse(localStorage.getItem("historique") || "{}");
+        for (const [k, v] of Object.entries(r)) if (form.elements[k] && [...form.elements[k].options].some((o) => o.value === v)) form.elements[k].value = v;
+  } catch (e) {}
+  function appliquer() {
+    const genre = form.elements.genre.value, note = form.elements.note.value, pays = form.elements.pays.value;
+    const [de, a] = (form.elements.epoque.value || "0-9999").split("-").map(Number);
+    const [bas, haut] = note && note !== "aucune" ? (note.includes("-") ? note.split("-") : [note, note]).map(Number) : [0, 5];
+    let n = 0;
+    tuiles.forEach((t) => {
+      const annee = Number(t.dataset.annee), v = t.dataset.note;
+      const ok = (!genre || t.dataset.genres.split(",").includes(genre)) && annee >= de && annee <= a
+        && (!pays || t.dataset.pays.split(",").includes(pays))
+        && (note === "aucune" ? v === "" : !note || (v !== "" && Number(v) >= bas && Number(v) <= haut));
+      t.hidden = !ok;
+      if (ok) n++;
+    });
+    compte.textContent = `${n} film${n > 1 ? "s" : ""}`;
+    vide.hidden = n > 0;
+    try { localStorage.setItem("historique", JSON.stringify({ genre, epoque: form.elements.epoque.value, pays, note })); } catch (e) {}
+  }
+  form.addEventListener("change", appliquer);
+  appliquer();
+  try {
+    const r = await fetch("/vus");
+    if (!r.ok) return;
+    const notes = (await r.json()).notes || {};
+    tuiles.forEach((t) => {
+      const v = notes[t.dataset.film];
+      if (v === undefined) return;
+      t.dataset.note = v;
+      t.querySelector(".note-vue").textContent = ` · ${String(v).replace(".", ",")}/5`;
+    });
+    appliquer();
+  } catch (e) {}
+})();

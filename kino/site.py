@@ -9,13 +9,13 @@ import random
 import re
 import shutil
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime
 from html import escape
 from pathlib import Path
 from urllib.parse import quote, quote_plus
 
-from . import interets, requetes, wikidata
+from . import cahiers, interets, requetes, telerama, wikidata
 from .requetes import LONG_METRAGE, POIDS_POSTES, poste_fr
 
 IMAGES = "https://image.tmdb.org/t/p/"
@@ -55,13 +55,16 @@ ORDRE_CLES = ["Director", "Screenplay", "Writer", "Story", "Director of Photogra
 class Donnees:
     """Tout le catalogue en mémoire : une passe de lecture, puis des milliers de pages."""
 
-    def __init__(self, con, aujourdhui, momo=None, notes=None, pas_vus=None, refuses=None, lus=None):
+    def __init__(self, con, aujourdhui, momo=None, notes=None, pas_vus=None, refuses=None, lus=None, interesses=None):
         self.aujourdhui = aujourdhui
         self.lus = lus or {}  # {film: articles de Momo qui le recommandent}
         # « Pas pour moi » : jamais recommandés, et leurs traits comptent dans le profil comme
         # un film mal noté (NOTE_REFUS).
         self.refuses = refuses or set()
         self.pas_vus = pas_vus or set()  # écartés de la page Compléter (pas_vus.tsv)
+        # « M'intéresse » : comptent dans le profil comme un film bien noté (NOTE_INTERET), et
+        # poussent le film et les films de ses personnes clés (bonus_interet).
+        self.interesses = list(interesses or [])  # dans l'ordre du fichier : les derniers marqués à la fin
         self.notes = notes or {}  # {film: note sur 5}, lue dans notes.tsv (jamais dans la base)
         # Articles de Momo consacrés à chaque film, à chaque personne.
         self.momo_films, self.momo_personnes = momo or ({}, {})
@@ -76,6 +79,10 @@ class Donnees:
         for v in con.execute("SELECT film_id, date FROM visionnage ORDER BY date"):
             self.visionnages[v["film_id"]].append(v["date"])
         self.vus = set(self.visionnages)
+        # Ce que l'algorithme croit de mes notes : un film revu sans note compte comme un bon
+        # film (NOTE_REVU) ; les notes données ne changent pas. Les pages montrent self.notes.
+        self.notes_algo = {**{i: interets.NOTE_REVU for i, dates in self.visionnages.items() if len(dates) >= 2},
+                           **self.notes}
         # Combien de mes films chaque personne a faits, tous postes confondus.
         self.nb_vus = {p: len({c["film_id"] for c in cs if c["film_id"] in self.vus})
                        for p, cs in self.credits_personne.items()}
@@ -83,31 +90,58 @@ class Donnees:
         for l in con.execute("SELECT film_a, film_b FROM lien_film WHERE type = 'saga'"):
             self.sagas[l["film_a"]].add(l["film_b"])
             self.sagas[l["film_b"]].add(l["film_a"])
-        films, self.liens, self.noms = requetes.liens_a_voir(con, votes_min=0, aujourdhui=aujourdhui, notes=self.notes)
+        films, self.liens, self.noms = requetes.liens_a_voir(con, votes_min=0, aujourdhui=aujourdhui, notes=self.notes_algo)
         # Centres d'intérêt : affinités tirées de mes notes, et ce que Momo signale.
-        self.profil = interets.profil(self.films, {**{i: interets.NOTE_REFUS for i in self.refuses}, **self.notes})
+        self.profil = interets.profil(self.films, {**{i: interets.NOTE_REFUS for i in self.refuses},
+                                                   **{i: interets.NOTE_INTERET for i in self.interesses}, **self.notes_algo})
+        # Le public et la critique pèsent dans q selon que mes notes les suivent.
+        self.poids_qualite = interets.poids_qualite(self.films, self.notes)
+        self.personnes_interet = {c["personne_id"] for i in self.interesses for c in self.credits_film[i] if c["cle"]}
         self.interets = {}
         for i in films:
             points, trait = interets.affinite(self.films[i], self.profil)
             personnes = [p for *_, p in requetes._principaux(self.liens[i])]
             momo_pts = interets.bonus_momo(i, personnes, self.momo_films, self.momo_personnes)
             prix = _poids_prix(self.films[i])
-            q = interets.qualite(self.films[i], prix)
-            self.interets[i] = (points + momo_pts + prix + interets.bonus_qualite(q), trait, momo_pts > 0)
-        self.scores = {i: requetes.score(self.liens[i]) + self.interets[i][0] for i in films if i not in self.refuses}
+            q = interets.qualite(self.films[i], prix, self.poids_qualite)
+            self.interets[i] = (points + momo_pts + prix + interets.bonus_qualite(q) + self.bonus_interet(i)
+                                + self.bonus_realisatrice(i) + self.bonus_studio(i),
+                                trait, momo_pts > 0)
+        # Reliés : au moins une personne qui mène au film ; les autres n'ont qu'un malus (L < 0).
+        self.scores = {i: requetes.score(self.liens[i]) + self.interets[i][0] for i in films
+                       if i not in self.refuses and requetes._principaux(self.liens[i])}
+        self.malus = {i: requetes.score(self.liens[i]) for i in films if i not in self.scores}
         # Mes œuvres de chaque personne à un poste clé (une saga compte pour une).
-        self.oeuvres_vues = requetes.oeuvres_vues(con, self.notes)
-        self.a_voir = requetes.a_voir(con, limite=50, aujourdhui=aujourdhui, notes=self.notes,
+        self.oeuvres_vues = requetes.oeuvres_vues(con, self.notes_algo)
+        self.a_voir = requetes.a_voir(con, limite=50, aujourdhui=aujourdhui, notes=self.notes_algo,
                                       bonus={i: v[0] for i, v in self.interets.items()})
         self.a_voir = [l for l in self.a_voir if l["id"] not in self.refuses]
         self.familles = familles(self)
         self.cultes = requetes.films_cultes(con)
-        # Une page pour qui compte : un poste clé, une filmographie, ou plusieurs films.
+        # Une page pour qui compte : une filmographie, plusieurs films, ou un poste clé sur un film
+        # vu, en salle, sur iTunes ou lu dans Momo. Pas pour l'équipe d'un seul film venu d'une
+        # recherche (cinémas d'ailleurs, classiques) : des milliers de pages pour rien.
+        suivis = self.vus | set(self.lus) | {i for i, f in self.films.items() if f.get("a_l_affiche") or f.get("itunes")}
         self.avec_page = {
             p for p, cs in self.credits_personne.items()
-            if self.personnes.get(p, {}).get("filmographie") or any(c["cle"] for c in cs)
-            or len({c["film_id"] for c in cs}) >= 2
+            if self.personnes.get(p, {}).get("filmographie") or len({c["film_id"] for c in cs}) >= 2
+            or any(c["cle"] and c["film_id"] in suivis for c in cs)
         }
+
+    def bonus_interet(self, i):
+        return interets.bonus_interet(i, [c["personne_id"] for c in self.credits_film[i] if c["cle"]],
+                                      self.interesses, self.personnes_interet)
+
+    def par_une_femme(self, i):
+        """Réalisé ou coréalisé par une femme (genre renseigné sur TMDB)."""
+        return any(c["poste"] == "Director" and (self.personnes.get(c["personne_id"]) or {}).get("genre") == 1
+                   for c in self.credits_film[i])
+
+    def bonus_realisatrice(self, i):
+        return interets.BONUS_REALISATRICE if self.par_une_femme(i) else 0.0
+
+    def bonus_studio(self, i):
+        return interets.bonus_studio(self.films[i])
 
     def titre(self, film_id):
         f = self.films.get(film_id) or {}
@@ -147,7 +181,11 @@ def _compteur(d, p):
     return f' <span class=compteur>{n} de tes films</span>' if n >= 2 else ""
 
 
+NAVIGATION = [("/", "Sur Plex"), ("/a-decouvrir.html", "À découvrir"), ("/a-propos.html", "À propos")]
+
+
 def page(titre, corps, accueil=False):
+    nav = " ".join(f'<a href="{url}"{" aria-current=page" if nom == titre else ""}>{nom}</a>' for url, nom in NAVIGATION)
     return f"""<!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -156,9 +194,11 @@ def page(titre, corps, accueil=False):
 </head><body data-titre="{escape(titre)}"{' data-accueil' if accueil else ''}>
 <header>
   <a class="marque" href="/">Kino</a>
-  <nav><a href="/">Accueil</a> <a href="/a-voir.html">À voir</a> <a href="/completer.html">Compléter</a> <a href="/a-noter.html">À noter</a> <a href="/carte.html">Carte</a> <a href="/a-propos.html">À propos</a></nav>
+  <nav>{nav}</nav>
   <div class="recherche"><input type="search" placeholder="Film, personne…" aria-label="Rechercher">
   <ul class="resultats"></ul></div>
+  <a class=profil href="/profil.html" title="Ton profil" aria-label="Ton profil"><svg viewBox="0 0 24 24" aria-hidden=true>
+  <circle cx="12" cy="8.5" r="4"/><path d="M4.5 20.5c1.2-4 4-6 7.5-6s6.3 2 7.5 6"/></svg></a>
 </header>
 <nav class="ariane" aria-label="Parcours"></nav>
 <main>
@@ -264,7 +304,7 @@ def phrase_liens(d, liens, film=None):
 def _carte(url, image, infos, titre, annee, phrase, plex=False, film=None):
     """infos : ce qui distingue le film (date, durée, note), sous le titre ; film : l'identifiant
     d'un film recommandé, pour le bouton « Pas pour moi »."""
-    infos = " · ".join(x for x in (infos, "<span class=plex>dans Plex</span>" if plex else "") if x)
+    # plex : ignoré, chaque page d'accueil ne montre que des films de Plex ou que des films hors de Plex.
     refus = (f'<button class=pas-pour-moi data-film="{film}" title="Pas pour moi : ne plus le proposer" aria-label="Pas pour moi">{CROIX}</button>'
              if film else "")
     return f"""<article class="carte">
@@ -397,13 +437,13 @@ CINEMAS = {
 MIN_PAR_PAYS = 6
 
 
-def cinema_du_jour(d, hasard):
+def cinema_du_jour(d, hasard, garde=lambda i: True):
     """(nom du cinéma, films à proposer) : chaque jour un pays tiré parmi ceux qui ont assez
     de films reliés à mes goûts ; (None, []) s'il n'y en a aucun."""
     par_langue = defaultdict(list)
     for i in d.scores:
         langue = d.films[i].get("langue")
-        if langue in CINEMAS and _proposable(d, i):
+        if langue in CINEMAS and _proposable(d, i) and garde(i):
             par_langue[langue].append(i)
     possibles = sorted(l for l, fs in par_langue.items() if len(fs) >= MIN_PAR_PAYS)
     if not possibles:
@@ -496,7 +536,7 @@ def en_salle(d):
         jours = (date.fromisoformat(d.aujourdhui) - date.fromisoformat(f["date_sortie"][:10])).days
         fraicheur = FRAICHEUR * max(0.0, 1 - max(jours, 0) / FRAICHEUR_JOURS)
         return (requetes.score(liens) + interets.affinite(f, d.profil)[0] + prix
-                + interets.bonus_qualite(interets.qualite(f, prix)) + fraicheur)
+                + interets.bonus_qualite(interets.qualite(f, prix, d.poids_qualite)) + fraicheur + d.bonus_interet(i) + d.bonus_realisatrice(i) + d.bonus_studio(i))
     films = []
     for i, liens in a_l_affiche(d, lambda f: nouveaute_en_salle(d, f)):
         liens = [l for l in liens if l[1] not in POSTES_IGNORES_EN_SALLE]
@@ -515,18 +555,51 @@ def score_complet(d, i):
         return d.scores[i]
     f = d.films[i]
     prix = _poids_prix(f)
-    return interets.affinite(f, d.profil)[0] + prix + interets.bonus_qualite(interets.qualite(f, prix))
+    return (d.malus.get(i, 0) + interets.affinite(f, d.profil)[0] + prix
+            + interets.bonus_qualite(interets.qualite(f, prix, d.poids_qualite))
+            + d.bonus_interet(i) + d.bonus_realisatrice(i) + d.bonus_studio(i))
 
 
-def ce_soir(d):
-    """Films de mon Plex pas encore vus, de moins de CE_SOIR_DUREE minutes, les mieux notés par
-    l'algorithme d'abord."""
+def ce_soir(d, duree_max=CE_SOIR_DUREE):
+    """Films de mon Plex pas encore vus, de moins de duree_max minutes (None : toutes durées), les
+    mieux notés par l'algorithme d'abord."""
     films = [i for i, f in d.films.items() if f.get("dans_plex") and i not in d.vus and i not in d.refuses
-             and f.get("duree") and LONG_METRAGE <= f["duree"] <= CE_SOIR_DUREE]
+             and f.get("duree") and LONG_METRAGE <= f["duree"] <= (duree_max or 10_000)]
     return sorted(films, key=lambda i: -score_complet(d, i))
 
 
-def chefs_d_oeuvre(d):
+# « Ce soir » se filtre dans la page (kino.js) : toutes les vues candidates sont écrites, seules les
+# RUBRIQUE premières qui passent les filtres s'affichent.
+CE_SOIR_CANDIDATS = 120
+# Plages de durée (minutes, bornes comprises) ; la deuxième est le choix par défaut.
+CE_SOIR_DUREES = [((0, 90), "moins de 1 h 30"), ((0, CE_SOIR_DUREE), "moins de 1 h 45"), ((90, 105), "1 h 30 à 1 h 45"),
+                  ((105, 120), "1 h 45 à 2 h"), ((120, 150), "2 h à 2 h 30"), ((150, 9999), "plus de 2 h 30"),
+                  ((0, 9999), "peu importe")]
+
+
+def _genre_court(code):
+    return re.sub(r"^(le |la |l')", "", interets.GENRES[code])
+
+
+def filtres_ce_soir(d, films):
+    """Le formulaire de « Ce soir » : durée maximale, genre (parmi ceux de ces films) et époque (les
+    cinq dernières années, ou une décennie où ces films sont sortis)."""
+    genres = Counter(g for i in films for g in (d.films[i].get("genres") or "").split(",") if g in interets.GENRES)
+    duree = "".join(f'<option value="{de}-{a}"{" selected" if (de, a) == (0, CE_SOIR_DUREE) else ""}>{libelle}</option>'
+                    for (de, a), libelle in CE_SOIR_DUREES)
+    genre = '<option value="">tous les genres</option>' + "".join(
+        f'<option value="{g}">{escape(_genre_court(g))}</option>' for g, _ in genres.most_common())
+    annee = int(d.aujourdhui[:4])
+    decennies = sorted({d.films[i]["annee"] // 10 * 10 for i in films if d.films[i].get("annee")}, reverse=True)
+    epoque = (f'<option value="">toutes les époques</option><option value="{annee - 4}-{annee}">les 5 dernières années</option>'
+              + "".join(f'<option value="{x}-{x + 9}">années {str(x)[2:] if x < 2000 else x}</option>' for x in decennies))
+    return (f'<form class=filtres-ce-soir><label>Durée <select name=duree>{duree}</select></label>'
+            f'<label>Genre <select name=genre>{genre}</select></label>'
+            f'<label>Époque <select name=epoque>{epoque}</select></label></form>'
+            '<p class=ce-soir-vide hidden>Aucun film de ton Plex ne correspond. Allonge la durée, ou change de genre ou d\'époque.</p>')
+
+
+def chefs_d_oeuvre(d, garde=lambda i: True):
     """[(réalisateur, film)] : pour chaque réalisateur dont j'ai vu au moins deux films, son film
     non vu de meilleure qualité (note corrigée, critiques, prix) ; les cinéastes que je connais le
     mieux d'abord, à qualité voisine."""
@@ -536,7 +609,7 @@ def chefs_d_oeuvre(d):
         vus = realises & d.vus
         if len(vus) < 2:
             continue
-        candidats = [i for i in realises - d.vus if _decouvrable(d, d.films[i], 200) and _qualite(d, i)
+        candidats = [i for i in realises - d.vus if garde(i) and _decouvrable(d, d.films[i], 200) and _qualite(d, i)
                      and d.films[i].get("duree")]  # durée connue : pas de court métrage déguisé
         if candidats:
             meilleur = max(candidats, key=lambda i: _qualite(d, i))
@@ -568,12 +641,13 @@ CRAYON = ('<svg class=crayon viewBox="0 0 100 150" preserveAspectRatio="none" ar
           'C17 145 3 117 4 71C5 31 21 6 61 9"/></svg>')
 
 
-def _carte_ce_soir(d, i):
+def _carte_ce_soir(d, i, visible=True, elu=False):
     """Une vue de la bande « Ce soir » : son numéro et sa durée en marge, comme le bord d'une
     pellicule, puis l'affiche, le titre, une barre aussi longue que le film et le générique court."""
     f, url = d.films[i], _url_film(i)
     duree = f"{f['duree'] // 60} h {f['duree'] % 60:02d}"
-    return f"""<article class="carte vue-film">
+    genres = ",".join(g for g in (f.get("genres") or "").split(",") if g)
+    return f"""<article class="carte vue-film{' elu' if elu else ''}" data-duree="{f['duree']}" data-genres="{genres}" data-annee="{f.get('annee') or ''}"{'' if visible else ' hidden'}>
   <span class=bord>{duree}</span>
   <a class=visuel href="{url}">{_image(f.get("affiche"), "w342", "affiche", f["titre"])}{CRAYON}</a>
   <button class=pas-pour-moi data-film="{i}" title="Pas pour moi : ne plus le proposer" aria-label="Pas pour moi">{CROIX}</button>
@@ -637,9 +711,9 @@ def _rubrique(d, elements, carte, film=lambda e: e, montres=None, pepite=True):
     return [_marquer(carte(e), nature) for e, nature in choix]
 
 
-def _hors_zone_page(d, montres):
+def _hors_zone_page(d, montres, garde=lambda i: True):
     """La rubrique « Hors de tes habitudes » : 5 films, ni loin de mes goûts ni déjà montrés."""
-    choisis = [e for e in hors_zone(d) if e[0] not in montres
+    choisis = [e for e in hors_zone(d, garde) if e[0] not in montres
                and interets.affinite(d.films[e[0]], d.profil)[0] >= AFFINITE_MIN][:RUBRIQUE]
     montres.update(e[0] for e in choisis)
     return [_carte_hors_zone(d, *e) for e in choisis]
@@ -687,17 +761,18 @@ HORS_ZONE_QUALITE = 7.0
 HORS_ZONE_PAR_TRAIT = 2      # films au plus par langue ou genre peu exploré, pour varier
 
 
-def _decouvrable(d, f, votes_min):
+def _decouvrable(d, f, votes_min, ecartes=None):
     """Un film à voir qu'on peut proposer à la découverte : sorti, long métrage, ni
-    documentaire ni téléfilm, pas écarté, assez de votes pour que sa note compte."""
-    return (f["tmdb_id"] not in d.vus and f["tmdb_id"] not in d.pas_vus and f["tmdb_id"] not in d.refuses
+    documentaire ni téléfilm, pas refusé, assez de votes pour que sa note compte. Les films
+    écartés de Compléter restent proposables : je ne les ai pas vus, je n'ai pas dit non."""
+    return (f["tmdb_id"] not in d.vus and f["tmdb_id"] not in d.refuses
             and (f.get("votes") or 0) >= votes_min
             and (f.get("date_sortie") or "9") <= d.aujourdhui and (f.get("duree") or LONG_METRAGE) >= LONG_METRAGE
-            and not set((f.get("genres") or "").split(",")) & GENRES_A_COMPLETER_ECARTES)
+            and not set((f.get("genres") or "").split(",")) & (GENRES_A_COMPLETER_ECARTES if ecartes is None else ecartes))
 
 
 def _qualite(d, i):
-    return interets.qualite(d.films[i], _poids_prix(d.films[i]))
+    return interets.qualite(d.films[i], _poids_prix(d.films[i]), d.poids_qualite)
 
 
 def pepites(d):
@@ -731,13 +806,13 @@ def trait_peu_explore(d, f):
     return None
 
 
-def hors_zone(d):
+def hors_zone(d, garde=lambda i: True):
     """[(film, trait peu exploré, films vus de ce trait)] : de très bons films dans une langue ou un
     genre que j'ai peu vu sans l'avoir mal noté ; ceux qu'une personne connue relie à mes films
     d'abord (un pont)."""
     candidats = []
     for i, f in d.films.items():
-        if not _decouvrable(d, f, 150) or (_qualite(d, i) or 0) < HORS_ZONE_QUALITE:
+        if not garde(i) or not _decouvrable(d, f, 150) or (_qualite(d, i) or 0) < HORS_ZONE_QUALITE:
             continue
         peu = trait_peu_explore(d, f)
         if peu:
@@ -778,6 +853,130 @@ def _carte_hors_zone(d, i, trait, vus):
     return _carte(_url_film(i), _image(f.get("affiche"), "w342", "affiche", f["titre"]),
                   _note_qualite(d, i), f["titre"], f.get("annee"), phrase,
                   plex=f.get("dans_plex"), film=i)
+
+
+REALISATRICES_VOTES = 50
+REALISATRICES_QUALITE = 6.5
+
+
+def realises_par_femmes(d, garde=lambda i: True):
+    """Films à voir réalisés ou coréalisés par une femme (genre renseigné sur TMDB), assez bien
+    notés, les mieux notés par l'algorithme d'abord."""
+    films = [i for i, f in d.films.items() if garde(i) and _decouvrable(d, f, REALISATRICES_VOTES)
+             and (_qualite(d, i) or 0) >= REALISATRICES_QUALITE and d.par_une_femme(i)]
+    return sorted(films, key=lambda i: -score_complet(d, i))
+
+
+NOUVEAUX_VOTES = 50
+NOUVEAUX_QUALITE = 6.8
+
+
+def nouveaux_cineastes(d, garde=lambda i: True):
+    """Premiers longs métrages récents (catalogue : premier_film), assez bien notés et pas
+    contraires à mes goûts ; les mieux notés par l'algorithme d'abord. Sans l'animation, qui a
+    sa rubrique."""
+    films = [i for i, f in d.films.items() if f.get("premier_film") and garde(i)
+             and _decouvrable(d, f, NOUVEAUX_VOTES) and not requetes.est_anime(f.get("genres"))
+             and (_qualite(d, i) or 0) >= NOUVEAUX_QUALITE and interets.affinite(f, d.profil)[0] >= 0]
+    return sorted(films, key=lambda i: -score_complet(d, i))
+
+
+GRANDS_VOTES = 300
+GRANDS_QUALITE = 7.4
+GRANDS_FILMS = 2            # films très bien notés au moins, pour parler d'un grand cinéaste
+
+
+def grands_cineastes(d, garde=lambda i: True):
+    """Réalisateurs dont je n'ai vu aucun film et qui en ont au moins GRANDS_FILMS très bien notés
+    et pas contraires à mes goûts : de chacun, celui que l'algorithme préfère. Renvoie
+    {film: nombre de ses films très bien notés}, les mieux notés par l'algorithme d'abord. Sans
+    l'animation ni les premiers films, qui ont leur rubrique."""
+    connus = {p for p, oeuvres in d.oeuvres_vues.items() if any(poste == "Director" for _, poste, _, _ in oeuvres)}
+    par_cineaste = defaultdict(list)
+    for i, f in d.films.items():
+        if (not _decouvrable(d, f, GRANDS_VOTES) or requetes.est_anime(f.get("genres")) or f.get("premier_film")
+                or (_qualite(d, i) or 0) < GRANDS_QUALITE or interets.affinite(f, d.profil)[0] < 0):
+            continue
+        cineastes = {c["personne_id"] for c in d.credits_film[i] if c["poste"] == "Director"}
+        if cineastes and not cineastes & connus:
+            for p in cineastes:
+                par_cineaste[p].append(i)
+    choix = {}
+    for films in par_cineaste.values():
+        proposables = [i for i in films if garde(i)]
+        if len(films) >= GRANDS_FILMS and proposables:
+            i = max(proposables, key=lambda i: score_complet(d, i))
+            choix[i] = max(choix.get(i, 0), len(films))
+    return dict(sorted(choix.items(), key=lambda c: -score_complet(d, c[0])))
+
+
+def _carte_grand(d, i, n):
+    f = d.films[i]
+    phrase = generique_court(d, i) + f"<span class=\"suite discret\">{n} films très bien notés à découvrir</span>"
+    return _carte(_url_film(i), _image(f.get("affiche"), "w342", "affiche", f["titre"]),
+                  _note_qualite(d, i), f["titre"], f.get("annee"), phrase, plex=f.get("dans_plex"), film=i)
+
+
+ANIMATION_VOTES = 100
+ANIMATION_QUALITE = 7.0
+
+
+def animation(d, garde=lambda i: True):
+    """Films d'animation à voir, très bien notés, reliés à mes films ou non : les mieux notés
+    par l'algorithme d'abord."""
+    films = [i for i, f in d.films.items() if garde(i) and requetes.est_anime(f.get("genres"))
+             and _decouvrable(d, f, ANIMATION_VOTES) and (_qualite(d, i) or 0) >= ANIMATION_QUALITE]
+    return sorted(films, key=lambda i: -score_complet(d, i))
+
+
+TELERAMA_VOTES = 20
+
+
+def telerama_a_adore(d, garde=lambda i: True):
+    """Films à voir que Télérama a notés « Bravo » (4 T), les mieux notés par l'algorithme d'abord."""
+    films = [i for i, f in d.films.items() if f.get("telerama") == 4 and garde(i)
+             and _decouvrable(d, f, TELERAMA_VOTES)]
+    return sorted(films, key=lambda i: -score_complet(d, i))
+
+
+def _mention_telerama(f):
+    t = f.get("telerama")
+    top = (f"<p class=prix>Top 10 des Cahiers du cinéma {f['cahiers_annee']} · {f['cahiers_rang']}"
+           f"{'ᵉʳ' if f['cahiers_rang'] == 1 else 'ᵉ'}</p>") if f.get("cahiers_rang") else ""
+    if t is None:
+        return top
+    return top + f"<p class=prix>Télérama : {'T' * t + ' · ' if t > 0 else ''}{telerama.LIBELLES[t]}</p>"
+
+
+def top_cahiers(d, garde=lambda i: True):
+    """Films à voir des top 10 des Cahiers du cinéma, les mieux notés par l'algorithme d'abord."""
+    films = [i for i, f in d.films.items() if f.get("cahiers_rang") and garde(i) and _decouvrable(d, f, 0)]
+    return sorted(films, key=lambda i: -score_complet(d, i))
+
+
+DOCUMENTAIRE = "99"
+DOCUMENTAIRES_VOTES = 100
+DOCUMENTAIRES_QUALITE = 7.2
+
+
+def documentaires(d, garde=lambda i: True):
+    """Documentaires à voir, très bien notés, reliés à mes films ou non (ailleurs, on les écarte) :
+    les mieux notés par l'algorithme d'abord."""
+    films = [i for i, f in d.films.items() if garde(i) and DOCUMENTAIRE in (f.get("genres") or "").split(",")
+             and _decouvrable(d, f, DOCUMENTAIRES_VOTES, ecartes={"10770"})
+             and (_qualite(d, i) or 0) >= DOCUMENTAIRES_QUALITE]
+    return sorted(films, key=lambda i: -score_complet(d, i))
+
+
+def _carte_nouveau(d, i):
+    f = d.films[i]
+    festival = (f"<span class=signe>{escape(f['recompense'].split(' · ')[0])}</span>" if f.get("recompense")
+                else f"Sélection : {escape(f['selection'].split(' · ')[0])}" if f.get("selection") else "")
+    if f.get("premier_film"):
+        festival = "Premier film" + (f" · {festival}" if festival else "")
+    phrase = generique_court(d, i) + (f"<span class=\"suite discret\">{festival}</span>" if festival else "")
+    return _carte(_url_film(i), _image(f.get("affiche"), "w342", "affiche", f["titre"]),
+                  _note_qualite(d, i), f["titre"], f.get("annee"), phrase, plex=f.get("dans_plex"), film=i)
 
 
 def _a_venir(d, f):
@@ -829,79 +1028,113 @@ def _carte_a_venir(d, i, liens):
 
 # Les rubriques de personnes, qui ont leur propre forme de carte.
 PERSONNALITES = {"Réalisateurs à suivre", "Artisans à suivre"}
+PERSONNES_A_SUIVRE = False  # rubriques masquées pour l'instant ; True pour les remettre sur « À découvrir »
 REALISATION = {"Director"}
 ARTISANS = {"Director of Photography", "Editor", "Production Design", "Costume Design",
             "Original Music Composer", "Screenplay", "Writer", "Story"}
 
 
-def fil(d, jour):
-    """L'accueil, en rubriques : [(titre, sous-titre, cartes, forme)], les mêmes toute la
-    journée ; forme vaut "films" ou "personnes". Une rubrique vide n'est pas affichée."""
+def fil(d, jour, plex=False):
+    """Une page d'accueil, en rubriques : [(titre, sous-titre, cartes, forme)], les mêmes toute la
+    journée ; forme vaut "films", "bande" ou "personnes". plex=True : « Sur Plex », seulement les
+    films de mon Plex ; plex=False : « À découvrir », seulement les autres. Une rubrique vide n'est
+    pas affichée ; celles qui n'ont pas de sens d'un côté (Ce soir, À l'affiche…) n'y sont pas."""
     hasard = random.Random(jour)
-    rubriques, montres = [], set()  # un film n'apparaît qu'une fois sur l'accueil
+    rubriques, montres = [], set()  # un film n'apparaît qu'une fois sur la page
+    garde = lambda i: bool(d.films[i].get("dans_plex")) == plex
+    seuls = lambda elements, film=lambda e: e: [e for e in elements if garde(film(e))]
 
-    rubriques.append(("Ce soir", f"Dans ton Plex, moins de {CE_SOIR_DUREE // 60} h {CE_SOIR_DUREE % 60:02d}, prêts à lancer.",
-                      _rubrique(d, varier(d, ce_soir(d)), lambda i: _carte_ce_soir(d, i), montres=montres)))
-
-    # À l'affiche : le film hors de mes habitudes peut venir de toutes les nouveautés en salle.
-    affiche = composer(d, en_salle(d), film=lambda e: e[0], ailleurs=False)[:RUBRIQUE - 1]
-    ailleurs = en_salle_ailleurs(d, {e[0] for e, _ in affiche})
-    montres.update([e[0] for e, _ in affiche] + ([ailleurs[1]] if ailleurs else []))
-    rubriques.append(("À l'affiche", "Les nouveautés en salle qui te correspondent le mieux, et une pour sortir "
-                      "de tes habitudes.",
-                      [_marquer(_carte_en_salle(d, *e), nature) for e, nature in affiche]
-                      + ([_carte_en_salle_ailleurs(d, *ailleurs[1:])] if ailleurs else [])))
+    if plex:
+        candidats = ce_soir(d, None)[:CE_SOIR_CANDIDATS]
+        visibles = [i for i in candidats if d.films[i]["duree"] <= CE_SOIR_DUREE][:RUBRIQUE]
+        montres.update(visibles)
+        rubriques.append(("Ce soir", "",
+                          [_marquer(_carte_ce_soir(d, i, visible=i in visibles, elu=visibles[:1] == [i]),
+                                    "pepite" if est_pepite(d, i) else "reco") for i in candidats]))
+    else:
+        # À l'affiche : le film hors de mes habitudes peut venir de toutes les nouveautés en salle.
+        affiche = composer(d, en_salle(d), film=lambda e: e[0], ailleurs=False)[:RUBRIQUE - 1]
+        ailleurs = en_salle_ailleurs(d, {e[0] for e, _ in affiche})
+        montres.update([e[0] for e, _ in affiche] + ([ailleurs[1]] if ailleurs else []))
+        rubriques.append(("À l'affiche", "Les nouveautés en salle qui te correspondent le mieux, et une pour sortir "
+                          "de tes habitudes.",
+                          [_marquer(_carte_en_salle(d, *e), nature) for e, nature in affiche]
+                          + ([_carte_en_salle_ailleurs(d, *ailleurs[1:])] if ailleurs else [])))
 
     # Les franchises après le reste : une suite se trouve toute seule.
-    sorties = sorted(a_l_affiche(d, "itunes"), key=lambda e: (bool(d.films[e[0]].get("saga_id")), -requetes.score(e[1])))
-    rubriques.append(("Tout juste disponible", "Sortis récemment en vidéo sur iTunes, et reliés à tes films.",
+    sorties = sorted(seuls(a_l_affiche(d, "itunes"), lambda e: e[0]),
+                     key=lambda e: (bool(d.films[e[0]].get("saga_id")), -requetes.score(e[1])))
+    rubriques.append(("Nouveautés VOD", "",
                       _rubrique(d, sorties, lambda e: _carte_itunes(d, *e), film=lambda e: e[0], montres=montres)))
 
     rubriques.append(("Leur chef-d'œuvre qui te manque", "Le meilleur film, pas encore vu, des cinéastes que tu suis.",
-                      _rubrique(d, chefs_d_oeuvre(d), lambda e: _carte_chef_d_oeuvre(d, *e), film=lambda e: e[1],
+                      _rubrique(d, chefs_d_oeuvre(d, garde), lambda e: _carte_chef_d_oeuvre(d, *e),
+                                film=lambda e: e[1], montres=montres)))
+
+    if not plex:  # sur Plex, « Ce soir » propose déjà les films les mieux reliés
+        rubriques.append(("Films qui pourraient te plaire", "Reliés à tes films par ceux qui les ont faits.",
+                          _rubrique(d, varier(d, seuls(l["id"] for l in d.a_voir)), lambda i: _carte_recommande(d, i),
+                                    montres=montres)))
+
+    rubriques.append(("Télérama a adoré", "Les films « Bravo » de Télérama qu'il te reste à voir, les plus proches de tes goûts d'abord.",
+                      _rubrique(d, varier(d, telerama_a_adore(d, garde)), lambda i: _carte_recommande(d, i),
                                 montres=montres)))
-
-    plex = [l["id"] for l in d.a_voir if l["dans_plex"]]
-    ailleurs = [l["id"] for l in d.a_voir if not l["dans_plex"]]
-    rubriques.append(("Films qui pourraient te plaire", "Reliés à tes films par ceux qui les ont faits.",
-                      _rubrique(d, varier(d, ailleurs), lambda i: _carte_recommande(d, i), montres=montres)))
-    rubriques.append(("Déjà sur ton Plex", "À voir ce soir, sans rien télécharger.",
-                      _rubrique(d, varier(d, plex), lambda i: _carte_recommande(d, i), montres=montres)))
-
-    rubriques.append(("Lu dans Momo", "Des films que tes lectures recommandent ou citent.",
-                      _rubrique(d, varier(d, lus_dans_momo(d)), lambda i: _carte_lu(d, i), montres=montres)))
-    rubriques.append(("Films à venir", "Annoncés, et déjà reliés à tes films ou à tes lectures.",
-                      _rubrique(d, films_a_venir(d), lambda e: _carte_a_venir(d, *e), film=lambda e: e[0], montres=montres)))
+    rubriques.append(("Top 10 des Cahiers", "Les films des top 10 annuels des Cahiers du cinéma qu'il te reste à voir.",
+                      _rubrique(d, varier(d, top_cahiers(d, garde)), lambda i: _carte_recommande(d, i),
+                                montres=montres)))
+    rubriques.append(("Le web en parle", "Des films que tes lectures recommandent ou citent.",
+                      _rubrique(d, varier(d, seuls(lus_dans_momo(d))), lambda i: _carte_lu(d, i), montres=montres)))
+    if not plex:
+        rubriques.append(("Films à venir", "Annoncés, et déjà reliés à tes films ou à tes lectures.",
+                          _rubrique(d, films_a_venir(d), lambda e: _carte_a_venir(d, *e), film=lambda e: e[0],
+                                    montres=montres)))
+    rubriques.append(("Réalisés par des femmes", "Des films de réalisatrices, les plus proches de tes goûts d'abord.",
+                      _rubrique(d, varier(d, realises_par_femmes(d, garde)), lambda i: _carte_recommande(d, i),
+                                montres=montres)))
     rubriques.append(("Pépites", "Peu vus, très bien notés, et reliés à tes films.",
-                      _rubrique(d, varier(d, pepites(d)), lambda i: _carte_pepite(d, i), montres=montres,
+                      _rubrique(d, varier(d, seuls(pepites(d))), lambda i: _carte_pepite(d, i), montres=montres,
                                 pepite=False)))
     rubriques.append(("Hors de tes habitudes", "D'autres cinémas, d'autres genres : de très bons films loin de ce que tu regardes.",
-                      _hors_zone_page(d, montres)))
+                      _hors_zone_page(d, montres, garde)))
+    if not plex:
+        rubriques.append(("Nouveaux cinéastes", "Des premiers films de ces dix dernières années, parmi les mieux "
+                          "notés.",
+                          _rubrique(d, varier(d, nouveaux_cineastes(d, garde)), lambda i: _carte_nouveau(d, i),
+                                    montres=montres, pepite=False)))
+        grands = grands_cineastes(d, garde)
+        rubriques.append(("Grands cinéastes à découvrir", "Des réalisateurs dont tu n'as encore rien vu, et "
+                          "plusieurs films très bien notés : par lequel commencer.",
+                          _rubrique(d, varier(d, list(grands)), lambda i: _carte_grand(d, i, grands[i]),
+                                    montres=montres, pepite=False)))
+        rubriques.append(("Animation", "Les meilleurs films d'animation qu'il te reste à voir, d'ici et d'ailleurs.",
+                          _rubrique(d, varier(d, animation(d, garde)), lambda i: _carte_nouveau(d, i),
+                                    montres=montres, pepite=False)))
+
+        rubriques.append(("Documentaires", "Les documentaires les mieux notés qu'il te reste à voir.",
+                          _rubrique(d, varier(d, documentaires(d, garde)), lambda i: _carte_nouveau(d, i),
+                                    montres=montres, pepite=False)))
 
     # Seulement les cultes reliés à mes films, les mieux reliés d'abord.
     cultes = sorted((l["tmdb_id"] for l in d.cultes if l["tmdb_id"] in d.scores), key=lambda i: -d.scores[i])
     rubriques.append(("Films cultes", "Boudés en salle, aimés des critiques et du public, et reliés à tes films.",
-                      _rubrique(d, varier(d, cultes), lambda i: _carte_recommande(d, i), montres=montres)))
+                      _rubrique(d, varier(d, seuls(cultes)), lambda i: _carte_recommande(d, i), montres=montres)))
 
-    realisateurs = a_suivre(d, REALISATION)
-    rubriques.append(("Réalisateurs à suivre", "Tu as vu au moins deux de leurs films ; il en reste.",
-                      [_carte_a_suivre(d, p, v, m, REALISATION) for p, v, m in realisateurs[:RUBRIQUE]]))
-    artisans = a_suivre(d, ARTISANS, sauf={p for p, *_ in realisateurs})
-    rubriques.append(("Artisans à suivre", "Image, montage, décors, costumes, musique, scénario.",
-                      [_carte_a_suivre(d, p, v, m, ARTISANS) for p, v, m in artisans[:RUBRIQUE]]))
+    if PERSONNES_A_SUIVRE and not plex:  # ce qu'il reste à voir d'eux est surtout hors de Plex
+        realisateurs = a_suivre(d, REALISATION)
+        rubriques.append(("Réalisateurs à suivre", "Tu as vu au moins deux de leurs films ; il en reste.",
+                          [_carte_a_suivre(d, p, v, m, REALISATION) for p, v, m in realisateurs[:RUBRIQUE]]))
+        artisans = a_suivre(d, ARTISANS, sauf={p for p, *_ in realisateurs})
+        rubriques.append(("Artisans à suivre", "Image, montage, décors, costumes, musique, scénario.",
+                          [_carte_a_suivre(d, p, v, m, ARTISANS) for p, v, m in artisans[:RUBRIQUE]]))
 
     rubriques.append(("Premiers films", "Là où ont commencé les réalisateurs que tu connais.",
-                      _rubrique(d, premiers_films(d), lambda e: _carte_premier_film(d, *e), film=lambda e: e[1], montres=montres)))
+                      _rubrique(d, seuls(premiers_films(d), lambda e: e[1]), lambda e: _carte_premier_film(d, *e),
+                                film=lambda e: e[1], montres=montres)))
 
-    cinema, films = cinema_du_jour(d, hasard)
+    cinema, films = cinema_du_jour(d, hasard, garde)
     if cinema:
         rubriques.append((f"Cinéma {cinema}", "Chaque jour un autre pays, d'après la langue originale.",
                           _rubrique(d, varier(d, films), lambda i: _carte_recommande(d, i), montres=montres)))
-
-    dates = {i: max(ds) for i, ds in d.visionnages.items() if any(ds)}
-    recents = sorted(dates, key=lambda i: dates[i], reverse=True)[:RUBRIQUE]
-    rubriques.append(("Tes derniers films", "Et ce qui les relie au reste.",
-                      [_carte_film_vu(d, i, f"Vu le {_date_courte(dates[i], annee=True)}") for i in recents]))
     forme = lambda titre: "personnes" if titre in PERSONNALITES else "bande" if titre == "Ce soir" else "films"
     return [(*r, forme(r[0])) for r in rubriques if r[2]]
 
@@ -926,37 +1159,33 @@ def _date_courte(iso, annee=False):
 # --- Pages ---------------------------------------------------------------------------
 
 # Rubriques d'appoint : en fin d'accueil, sous « Pour flâner », et en plus petit (avec le cinéma du jour).
-FLANER = ["Déjà sur ton Plex", "Films à venir", "Films cultes", "Réalisateurs à suivre", "Artisans à suivre",
-          "Premiers films", "Tes derniers films"]
+FLANER = ["Films à venir", "Films cultes", "Réalisateurs à suivre", "Artisans à suivre", "Premiers films"]
 
 
 def _ancre(titre):
     return re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", titre.lower()).encode("ascii", "ignore").decode()).strip("-")
 
 
-def page_accueil(d, jour):
-    rubriques = fil(d, jour)
+def page_accueil(d, jour, plex=False):
+    """« Sur Plex » (plex=True, la page d'accueil) ou « À découvrir »."""
+    rubriques = fil(d, jour, plex)
     flaner = lambda r: r[0] in FLANER or r[0].startswith("Cinéma ")
     essentiel = [r for r in rubriques if not flaner(r)]
     appoint = [r for r in rubriques if flaner(r)]
 
     def section(titre, sous_titre, cartes, forme, classe=""):
+        filtres = filtres_ce_soir(d, ce_soir(d, None)[:CE_SOIR_CANDIDATS]) if titre == "Ce soir" else ""
         return (f"<section class=\"rubrique{classe}\" id={_ancre(titre)}><h2>{escape(titre)}</h2>"
-                f"<p class=sous-titre>{escape(sous_titre)}</p>"
+                f"{f'<p class=sous-titre>{escape(sous_titre)}</p>' if sous_titre else ''}{filtres}"
                 f"<div class=\"rangee {forme}\">{''.join(cartes)}</div></section>")
-    sommaire = "".join(f'<a href="#{_ancre(titre)}">{escape(titre)}</a>' for titre, *_ in essentiel)
     sections = [section(*r, classe=" une" if r[0] == "Ce soir" else "") for r in essentiel]
-    sections.insert(min(2, len(sections)), f'<p class=legende>Mis à jour le {_date_courte(jour)} à {datetime.now():%H h %M}. '
-                    f'En gras, les personnes qui relient chaque film à tes goûts, avec le nombre de tes films '
-                    f'qu\'elles ont faits.</p>')
     sections = "\n".join(sections)
     if appoint:
-        sommaire += '<a href="#pour-flaner">Pour flâner</a>'
         sections += ('\n<div class=groupe id=pour-flaner><h2>Pour flâner</h2><p class=sous-titre>'
                      + escape(", ".join(r[0] for r in appoint)) + ".</p></div>\n"
                      + "\n".join(section(*r, classe=" compacte") for r in appoint))
-    return page("Accueil", f'<nav class=sommaire aria-label="Rubriques">{sommaire}</nav>\n{sections}',
-                accueil=True)
+    return page("Sur Plex" if plex else "À découvrir",
+                sections, accueil=True)
 
 
 COMPLETER = 300  # films proposés sur la page Compléter
@@ -971,14 +1200,16 @@ BONUS_AUTEUR = 0.6        # cinéma indépendant (mot-clé ou distributeur)
 MALUS_FRANCHISE = 1.0     # film d'une saga…
 BONUS_VOLET_VU = 0.6      # … atténué si j'en ai vu un autre volet
 MALUS_BLOCKBUSTER = 1.0   # budget d'au moins 80 M$ (Wikidata)
-BLOCKBUSTER = 80_000_000
+BLOCKBUSTER = interets.BLOCKBUSTER
 
 
 def _poids_prix(f):
-    """P : le poids des prix de festival ; à défaut, celui de la meilleure sélection."""
+    """P : le poids des prix de festival ; à défaut, celui de la meilleure sélection ; plus
+    cahiers.POIDS pour un film du top 10 des Cahiers du cinéma."""
+    top = cahiers.POIDS if f.get("cahiers_rang") else 0
     if f.get("recompense"):
-        return wikidata.poids_prix(f["recompense"].split(" · "))
-    return wikidata.poids_selection(f["selection"].split(" · ")) if f.get("selection") else 0
+        return wikidata.poids_prix(f["recompense"].split(" · ")) + top
+    return (wikidata.poids_selection(f["selection"].split(" · ")) if f.get("selection") else 0) + top
 
 
 POIDS_FESTIVAL = 3.0      # × P (prix, sinon sélection) : le critère principal de Compléter
@@ -998,11 +1229,11 @@ def probablement_vus(d, nombre=COMPLETER):
         return (POIDS_FESTIVAL * _poids_prix(f)
                 + POIDS_NOTORIETE * math.log10(f["votes"]) + POIDS_GOUTS * d.scores.get(i, 0) + franchise
                 + (BONUS_FRANCAIS if f.get("langue") == "fr" else 0)
-                + (BONUS_AUTEUR if f.get("independant") else 0)
+                + (BONUS_AUTEUR if interets.independant(f) else 0)
                 - (MALUS_BLOCKBUSTER if (f.get("budget") or 0) >= BLOCKBUSTER else 0))
 
     films = [f for i, f in d.films.items() if i not in d.vus and i not in d.pas_vus and i not in d.refuses
-             and (f.get("votes") or 0) >= COMPLETER_VOTES_MIN and (f.get("date_sortie") or "9") <= d.aujourdhui
+             and i not in d.interesses and (f.get("votes") or 0) >= COMPLETER_VOTES_MIN and (f.get("date_sortie") or "9") <= d.aujourdhui
              and (f.get("duree") or LONG_METRAGE) >= LONG_METRAGE
              and not set((f.get("genres") or "").split(",")) & GENRES_A_COMPLETER_ECARTES]
     films.sort(key=vraisemblance, reverse=True)
@@ -1032,6 +1263,34 @@ pour la cocher « vu, date inconnue », puis note-la si tu veux ; touche-la enco
 <span class=etat>Les films non cochés ne seront plus proposés ; d'autres les remplacent au prochain sync.</span></p>""")
 
 
+ENVIES_PROPOSEES = 60   # affiches sur la page Envies
+ENVIES_VIVIER = 240     # tirées chaque jour parmi les films les mieux classés
+ENVIES_VOTES_MIN = 50
+
+
+def a_trier(d, nombre=ENVIES_PROPOSEES):
+    """Films à voir à trier en « m'intéresse » : ENVIES_PROPOSEES tirés au sort chaque jour parmi
+    les ENVIES_VIVIER mieux classés par l'algorithme (S), dans l'ordre de ce classement."""
+    films = [i for i in d.films if i not in d.interesses and _decouvrable(d, d.films[i], ENVIES_VOTES_MIN)]
+    vivier = sorted(films, key=lambda i: -score_complet(d, i))[:ENVIES_VIVIER]
+    tires = set(random.Random(d.aujourdhui).sample(vivier, min(nombre, len(vivier))))
+    return [i for i in vivier if i in tires]
+
+
+def page_envies(d):
+    tuiles = "".join(
+        f'<li class="tuile envie" data-film="{i}"><button class=interesser aria-pressed=false>'
+        f'{_image(d.films[i].get("affiche"), "w185", "affiche", d.titre(i))}{CRAYON}</button>'
+        f'<a href="{_url_film(i)}">{escape(d.titre(i))}</a> <span class=annee>{d.films[i].get("annee") or ""}</span>'
+        f'{"<span class=prix>" + escape(d.films[i]["recompense"]) + "</span>" if d.films[i].get("recompense") else ""}</li>'
+        for i in a_trier(d))
+    return page("Envies", f"""<h1>Ça t'intéresse ?</h1>
+<p class=sous-titre>Des films que tu n'as pas vus, choisis par l'algorithme et renouvelés chaque jour. Touche une
+affiche pour l'entourer : elle rejoint tes envies, sans rien demander à Seerr, et pèse dans tes recommandations.
+Touche-la encore pour la retirer.</p>
+<ul class=mosaique>{tuiles}</ul>""")
+
+
 def a_noter(d):
     """Mes films vus sans note : les derniers vus d'abord, puis les films sans date, les plus
     connus d'abord (les plus faciles à noter de mémoire)."""
@@ -1051,6 +1310,155 @@ def page_a_noter(d):
 <p class=sous-titre>Tes films vus sans note, les derniers vus d'abord. Une note s'enregistre au toucher et part
 aussi dans Plex ; elle pèse dans les recommandations (un film adoré relie plus, un film raté moins).</p>
 <ul class=mosaique>{tuiles}</ul>""")
+
+
+# Codes ISO des pays de production (TMDB) ; un code absent s'affiche tel quel.
+PAYS = {
+    "US": "États-Unis", "FR": "France", "GB": "Royaume-Uni", "JP": "Japon", "DE": "Allemagne", "BE": "Belgique",
+    "CA": "Canada", "ES": "Espagne", "IT": "Italie", "AU": "Australie", "CN": "Chine", "NZ": "Nouvelle-Zélande",
+    "HK": "Hong Kong", "MX": "Mexique", "DK": "Danemark", "CH": "Suisse", "SE": "Suède", "LU": "Luxembourg",
+    "KR": "Corée du Sud", "IE": "Irlande", "GR": "Grèce", "NL": "Pays-Bas", "IN": "Inde", "PT": "Portugal",
+    "PL": "Pologne", "TH": "Thaïlande", "IR": "Iran", "FI": "Finlande", "BR": "Brésil", "AE": "Émirats arabes unis",
+    "ZA": "Afrique du Sud", "TW": "Taïwan", "TR": "Turquie", "SG": "Singapour", "RO": "Roumanie", "NO": "Norvège",
+    "MT": "Malte", "MA": "Maroc", "LV": "Lettonie", "LI": "Liechtenstein", "HU": "Hongrie", "CZ": "Tchéquie",
+    "CL": "Chili", "AT": "Autriche", "AR": "Argentine", "AN": "Antilles néerlandaises", "RU": "Russie",
+    "SU": "URSS", "IL": "Israël", "IS": "Islande", "EE": "Estonie", "GE": "Géorgie", "UA": "Ukraine",
+    "RS": "Serbie", "HR": "Croatie", "BG": "Bulgarie", "SK": "Slovaquie", "SI": "Slovénie", "LT": "Lituanie",
+    "EG": "Égypte", "TN": "Tunisie", "DZ": "Algérie", "LB": "Liban", "SN": "Sénégal", "NG": "Nigeria",
+    "CO": "Colombie", "PE": "Pérou", "CU": "Cuba", "UY": "Uruguay", "PH": "Philippines", "ID": "Indonésie",
+    "VN": "Viêt Nam", "MY": "Malaisie", "PK": "Pakistan", "BD": "Bangladesh", "QA": "Qatar", "SA": "Arabie saoudite",
+}
+
+
+def _pays(f):
+    return [p for p in (f.get("pays") or "").split(", ") if p]
+
+
+HISTORIQUE_NOTES = [("5", "5/5"), ("4-5", "4/5 et plus"), ("3-5", "3/5 et plus"), ("0-2.5", "moins de 3/5"),
+                    ("aucune", "pas notés")]
+
+
+def historique(d):
+    """Tous mes films vus : les derniers vus d'abord, puis les films sans date, les plus connus d'abord."""
+    return sorted(d.vus, key=lambda i: (max(d.visionnages[i]), d.films.get(i, {}).get("votes") or 0), reverse=True)
+
+
+def page_historique(d):
+    films = [i for i in historique(d) if i in d.films]
+    tuiles = "".join(
+        f'<li class="tuile vu-historique" data-film="{i}" data-genres="{escape(d.films[i].get("genres") or "")}" '
+        f'data-annee="{d.films[i].get("annee") or 0}" data-pays="{",".join(_pays(d.films[i]))}" data-note="{d.notes.get(i, "")}">'
+        f'<a class=visuel href="{_url_film(i)}">{_image(d.films[i].get("affiche"), "w185", "affiche", d.titre(i))}</a>'
+        f'<a href="{_url_film(i)}">{escape(d.titre(i))}</a> <span class=annee>{d.films[i].get("annee") or ""}</span>'
+        f'<span class=quand>{"Vu le " + _date_courte(max(d.visionnages[i]), annee=True) if max(d.visionnages[i]) else "Date inconnue"}'
+        f'<span class=note-vue>{" · " + f"{d.notes[i]:g}/5".replace(".", ",") if i in d.notes else ""}</span></span></li>'
+        for i in films)
+    genres = Counter(g for i in films for g in (d.films[i].get("genres") or "").split(",") if g in interets.GENRES)
+    decennies = sorted({d.films[i]["annee"] // 10 * 10 for i in films if d.films[i].get("annee")}, reverse=True)
+    pays = Counter(p for i in films for p in _pays(d.films[i]))
+    choix = lambda nom, tous, options: (f'<label>{nom} <select name={nom.lower().replace("é", "e")}>'
+                                        f'<option value="">{tous}</option>{options}</select></label>')
+    filtres = (choix("Genre", "tous les genres", "".join(f'<option value="{g}">{escape(_genre_court(g))}</option>'
+                                                         for g, _ in genres.most_common()))
+               + choix("Époque", "toutes les époques", "".join(
+                   f'<option value="{x}-{x + 9}">années {str(x)[2:] if x < 2000 else x}</option>' for x in decennies))
+               + choix("Pays", "tous les pays", "".join(f'<option value="{p}">{escape(PAYS.get(p, p))}</option>'
+                                                        for p, _ in pays.most_common()))
+               + choix("Note", "toutes les notes", "".join(f'<option value="{v}">{l}</option>' for v, l in HISTORIQUE_NOTES)))
+    return page("Historique", f"""<h1>Ton historique</h1>
+<p class=sous-titre><span class=compte>{len(films)} films</span> vus, les derniers d'abord ; ceux sans date ensuite.</p>
+<form class="filtres-ce-soir filtres-historique">{filtres}</form>
+<p class=ce-soir-vide hidden>Aucun film vu ne correspond.</p>
+<ul class=mosaique>{tuiles}</ul>""")
+
+
+PROFIL_DERNIERS = 10   # derniers films vus sur le profil
+PROFIL_APERCU = 8      # affiches en aperçu de Compléter et À noter
+
+
+def statistiques(d):
+    """[(chiffre, libellé)] de mon historique : films vus, heures, réalisateurs, notes, cinémas."""
+    durees = [d.films[i]["duree"] for i in d.vus if d.films.get(i, {}).get("duree")]
+    heures = sum(durees) / 60
+    realisateurs = Counter(c["personne_id"] for i in d.vus for c in d.credits_film[i] if c["poste"] == "Director")
+    langues = {d.films[i].get("langue") for i in d.vus if d.films.get(i, {}).get("langue")}
+    moyenne = sum(d.notes[i] for i in d.vus if i in d.notes) / max(1, sum(1 for i in d.vus if i in d.notes))
+    nombre = lambda n: f"{n:,.0f}".replace(",", "\u202f")
+    stats = [(nombre(len(d.vus)), "films vus"),
+             (nombre(heures), f"heures de cinéma, soit {heures / 24:.0f} jours".replace(".", ",")),
+             (nombre(len(realisateurs)), "réalisateurs différents"),
+             (nombre(len(langues)), "langues originales"),
+             (f"{moyenne:.1f}".replace(".", ","), f"sur 5 en moyenne, pour {nombre(sum(1 for i in d.vus if i in d.notes))} films notés")]
+    if realisateurs:
+        p, n = realisateurs.most_common(1)[0]
+        stats.append((nombre(n), f"films de {_lien_personne(d, p)}, ton réalisateur le plus vu"))
+    return stats
+
+
+PROFIL_MOMO = 15       # films vus avec des articles Momo, sur le profil
+
+
+def articles_momo(d, i):
+    """Les articles de Momo sur un film : ceux qui le recommandent ou le citent (avec une phrase et
+    une date), puis ceux qui lui sont consacrés, sans doublon."""
+    articles = sorted(d.lus.get(i) or [], key=lambda a: a.get("date") or "", reverse=True)
+    deja = {a["id"] for a in articles}
+    return articles + [a for a in d.momo_films.get(i) or [] if a["id"] not in deja]
+
+
+def vus_dans_momo(d):
+    """Mes films vus dont parlent des articles de Momo : les lectures datées les plus récentes
+    d'abord, puis les derniers vus."""
+    films = [i for i in d.vus if articles_momo(d, i)]
+    lecture = lambda i: max((a.get("date") or "" for a in d.lus.get(i) or []), default="")
+    vu = lambda i: max(x or "" for x in d.visionnages[i])
+    return sorted(films, key=lambda i: (lecture(i), vu(i)), reverse=True)
+
+
+def _carte_vu_dans_momo(d, i):
+    f, articles = d.films[i], articles_momo(d, i)
+    a = articles[0]
+    citation = f"« {escape(a['phrase'])} » — " if a.get("phrase") else ""
+    autres = f" (et {len(articles) - 1} autre{'s' if len(articles) > 2 else ''})" if len(articles) > 1 else ""
+    phrase = (f'{citation}<a href="feuillet://read/{quote(str(a["id"]), safe="")}">{escape(a["titre"] or "un article")}</a>'
+              f'{", " + escape(a["site"]) if a.get("site") else ""}{autres}')
+    note = f"{d.notes[i]:g}/5".replace(".", ",") if i in d.notes else ""
+    return _carte(_url_film(i), _image(f.get("affiche"), "w342", "affiche", f["titre"]), note, f["titre"],
+                  f.get("annee"), phrase)
+
+
+def _apercu(d, films, lien):
+    return "".join(f'<li class=tuile><a class=visuel href="{lien}">{_image(d.films[i].get("affiche"), "w185", "affiche", d.titre(i))}</a>'
+                   f'<a href="{_url_film(i)}">{escape(d.titre(i))}</a> <span class=annee>{d.films[i].get("annee") or ""}</span></li>'
+                   for i in films[:PROFIL_APERCU])
+
+
+def page_profil(d):
+    stats = "".join(f"<div><dt>{chiffre}</dt><dd>{libelle}</dd></div>" for chiffre, libelle in statistiques(d))
+    dates = {i: max(ds) for i, ds in d.visionnages.items() if any(ds)}
+    recents = sorted(dates, key=lambda i: dates[i], reverse=True)[:PROFIL_DERNIERS]
+    derniers = "".join(_carte_film_vu(d, i, f"Vu le {_date_courte(dates[i], annee=True)}") for i in recents)
+    sans_note = a_noter(d)
+    momo = "".join(_carte_vu_dans_momo(d, i) for i in vus_dans_momo(d)[:PROFIL_MOMO])
+    envies = [i for i in reversed(d.interesses) if i in d.films and i not in d.vus]
+    cartes_envies = "".join(_carte(_url_film(i), _image(d.films[i].get("affiche"), "w342", "affiche", d.titre(i)),
+                                   "Sur ton Plex" if d.films[i].get("dans_plex") else "", d.titre(i),
+                                   d.films[i].get("annee"), generique_court(d, i)) for i in envies)
+    return page("Profil", f"""<h1>Ton profil</h1>
+<dl class=stats>{stats}</dl>
+<p class=sous-titre><a href="/gouts.html">Tes goûts en graphiques</a> · <a href="/historique.html">Tout ton historique</a></p>
+<section class=rubrique><h2>Tes derniers films</h2><p class=sous-titre><a href="/historique.html">Tout ton historique</a></p>
+<div class="rangee films">{derniers}</div></section>
+<section class=rubrique><h2>Tes envies</h2><p class=sous-titre>{f"{len(envies)} films qui t'intéressent, les derniers marqués d'abord."
+  if envies else "Aucun film pour l'instant."} <a href="/envies.html">En trier d'autres</a></p>
+{f'<div class="rangee films">{cartes_envies}</div>' if envies else f'<ul class="mosaique apercu">{_apercu(d, a_trier(d, PROFIL_APERCU), "/envies.html")}</ul>'}</section>
+{f"""<section class=rubrique><h2>Le web en parle</h2><p class=sous-titre>Tes films vus dont parlent tes articles.</p>
+<div class="rangee films">{momo}</div></section>""" if momo else ""}
+<section><h2>À noter</h2>{f"""<p class=sous-titre>{len(sans_note)} films vus sans note. <a href="/a-noter.html">Les noter</a></p>
+<ul class="mosaique apercu">{_apercu(d, sans_note, "/a-noter.html")}</ul>""" if sans_note else
+  "<p class=sous-titre>Tous tes films vus sont notés.</p>"}</section>
+<section><h2>À compléter</h2><p class=sous-titre>Des films que tu as peut-être vus, à cocher. <a href="/completer.html">Compléter ton historique</a></p>
+<ul class="mosaique apercu">{_apercu(d, probablement_vus(d, PROFIL_APERCU), "/completer.html")}</ul></section>""")
 
 
 def page_a_voir(d):
@@ -1205,7 +1613,7 @@ def carte(d):
     partagent. Chaque film ne garde que ses CARTE_VOISINS liens les plus forts, pour que les
     familles se dessinent au lieu d'une pelote."""
     recommandes = [i for i in sorted(d.scores, key=lambda i: -d.scores[i])
-                   if _proposable(d, i) and i not in d.pas_vus][:CARTE_RECOMMANDES]
+                   if _proposable(d, i)][:CARTE_RECOMMANDES]
     films = list(d.vus) + recommandes
     dans_carte = set(films)
     poids, communs = _liens_films(d, films)
@@ -1342,11 +1750,15 @@ def page_film(d, i):
               '<button data-date=aujourdhui>Vu aujourd\'hui</button> <button>Vu, date inconnue</button>'
               '<span class=erreur hidden>Pas enregistré : le serveur ne répond pas.</span></div>')
     if i not in d.vus:
-        vu += (f'<p class=refus><button class=pas-pour-moi-fiche data-film="{i}" '
+        vu += (f'<p class=refus><button class=interesse-fiche data-film="{i}" '
+               f'data-marque="{"oui" if i in d.interesses else ""}">'
+               f'{"Dans tes envies · retirer" if i in d.interesses else "M’intéresse"}</button> '
+               f'<button class=pas-pour-moi-fiche data-film="{i}" '
                f'data-ecarte="{"oui" if i in d.refuses else ""}">'
                f'{"Écarté de tes recommandations · annuler" if i in d.refuses else "Pas pour moi"}</button></p>')
-    plex = ("<p class=plex>Dans ton Plex</p>" if f.get("dans_plex") else "" if i in d.vus else
-            # Caché tant que le serveur n'a pas dit à Seerr ce qu'il en est (voir kino.js).
+    plex = ("<p class=plex>Dans ton Plex</p>" if f.get("dans_plex") else
+            # Vu ou pas : on peut vouloir le (re)voir. Caché tant que le serveur n'a pas dit à
+            # Seerr ce qu'il en est (voir kino.js).
             f'<div class=seerr data-film="{i}" hidden><button>Demander dans Seerr</button> <span class=etat></span></div>')
     if f.get("a_l_affiche"):
         plex += f"<p class=en-salle>En salle en ce moment · {_seances(f)}</p>"
@@ -1424,6 +1836,7 @@ def page_film(d, i):
   <div><h1>{escape(f['titre'])}</h1>{original}<p class=infos>{escape(infos)}</p>
   {vu}{plex}{saga}{raisons}{f"<p class=prix>Primé en festival : {escape(f['recompense'])}</p>" if f.get("recompense") else
      f"<p class=prix>Sélectionné à {escape(f['selection'].replace(' · ', ', '))}</p>" if f.get("selection") else ""}
+  {_mention_telerama(f)}
   <p class=synopsis>{escape(f.get('synopsis') or '')}</p></div>
 </section>
 {_bloc_graphe(d, i)}
@@ -1545,11 +1958,11 @@ def index_recherche(d):
 
 # --- Génération ----------------------------------------------------------------------
 
-def generer(con, dossier, jour=None, momo=None, notes=None, pas_vus=None, refuses=None, lus=None):
+def generer(con, dossier, jour=None, momo=None, notes=None, pas_vus=None, refuses=None, lus=None, interesses=None):
     """Écrit le site complet dans `dossier`, remplacé en entier. Renvoie le nombre de pages.
     `momo` : ({film: articles de Momo}, {personne: articles de Momo}) ; `notes` : {film: note sur 5}."""
     jour = jour or date.today().isoformat()
-    d = Donnees(con, jour, momo, notes, pas_vus, refuses, lus)
+    d = Donnees(con, jour, momo, notes, pas_vus, refuses, lus, interesses)
     dossier = Path(dossier)
     provisoire = dossier.with_name(dossier.name + ".nouveau")
     shutil.rmtree(provisoire, ignore_errors=True)
@@ -1557,13 +1970,19 @@ def generer(con, dossier, jour=None, momo=None, notes=None, pas_vus=None, refuse
     (provisoire / "personne").mkdir()
     for fichier in STATIQUE.iterdir():
         shutil.copy(fichier, provisoire / fichier.name)
-    (provisoire / "index.html").write_text(page_accueil(d, jour), encoding="utf-8")
+    (provisoire / "index.html").write_text(page_accueil(d, jour, plex=True), encoding="utf-8")
+    (provisoire / "a-decouvrir.html").write_text(page_accueil(d, jour), encoding="utf-8")
     (provisoire / "a-voir.html").write_text(page_a_voir(d), encoding="utf-8")
     (provisoire / "completer.html").write_text(page_completer(d), encoding="utf-8")
+    (provisoire / "envies.html").write_text(page_envies(d), encoding="utf-8")
+    (provisoire / "historique.html").write_text(page_historique(d), encoding="utf-8")
     (provisoire / "a-noter.html").write_text(page_a_noter(d), encoding="utf-8")
+    (provisoire / "profil.html").write_text(page_profil(d), encoding="utf-8")
     (provisoire / "carte.html").write_text(page_carte(d), encoding="utf-8")
     from . import apropos  # importe site : pas au niveau du module
     (provisoire / "a-propos.html").write_text(apropos.page(d), encoding="utf-8")
+    from . import gouts
+    (provisoire / "gouts.html").write_text(gouts.page(d), encoding="utf-8")
     (provisoire / "carte.json").write_text(json.dumps(carte(d), ensure_ascii=False, separators=(",", ":")),
                                            encoding="utf-8")
     for i in d.films:
@@ -1574,4 +1993,4 @@ def generer(con, dossier, jour=None, momo=None, notes=None, pas_vus=None, refuse
         json.dumps(index_recherche(d), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     shutil.rmtree(dossier, ignore_errors=True)
     provisoire.rename(dossier)
-    return 6 + len(d.films) + len(d.avec_page)
+    return 9 + len(d.films) + len(d.avec_page)

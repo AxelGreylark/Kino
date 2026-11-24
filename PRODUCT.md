@@ -22,7 +22,7 @@ Les recommandations passent par les artisans du cinéma qu'il connaît déjà (�
 
 - Site statique régénéré chaque heure sur le Mac (`python3 -m kino sync`) et servi par la mediabox (http://mediabox:8099).
 - Actions depuis le site : marquer vu (répercuté dans Plex), noter sur 5 (répercuté dans Plex), écarter « Pas pour moi », demander un film dans Seerr, ouvrir les séances AlloCiné près de Paris, la page iTunes, une bande-annonce.
-- Accueil en rubriques (Ce soir, À l'affiche, Tout juste disponible, Leur chef-d'œuvre qui te manque, Films qui pourraient te plaire, Lu dans Momo, Pépites, Hors de tes habitudes, puis « Pour flâner »), fiches film et personne, pages À voir, Compléter (mosaïque pour cocher et noter vite), À noter, Carte (graphe de tous ses films), À propos.
+- Accueil en rubriques (Ce soir, À l'affiche, Nouveautés VOD, Leur chef-d'œuvre qui te manque, Films qui pourraient te plaire, Le web en parle, Pépites, Hors de tes habitudes, puis « Pour flâner »), fiches film et personne, pages À voir, Compléter (mosaïque pour cocher et noter vite), À noter, Carte (graphe de tous ses films), À propos.
 
 ## Capabilities and Constraints
 

@@ -22,6 +22,7 @@ class Config:
     marques_plex: str = "marques_plex.tsv"
     pas_vus: str = "pas_vus.tsv"
     pas_pour_moi: str = "pas_pour_moi.tsv"
+    interesses: str = "interesses.tsv"
     plex_copie: str = "plex.json"
     site: str = "site"
     distant: str = ""
@@ -65,6 +66,7 @@ def charger(env=None, fichier=".env"):
         marques_plex=v.get("KINO_MARQUES_PLEX", "") or "marques_plex.tsv",
         pas_vus=v.get("KINO_PAS_VUS", "") or "pas_vus.tsv",
         pas_pour_moi=v.get("KINO_PAS_POUR_MOI", "") or "pas_pour_moi.tsv",
+        interesses=v.get("KINO_INTERESSES", "") or "interesses.tsv",
         plex_copie=v.get("KINO_PLEX_COPIE", "") or "plex.json",
         site=v.get("KINO_SITE", "") or "site",
         distant=v.get("KINO_DISTANT", "").rstrip("/"),
