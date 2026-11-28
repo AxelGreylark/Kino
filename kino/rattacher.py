@@ -31,6 +31,12 @@ def titres_de(titre):
     if m and m.group(1):
         # « Titre (Original) », mais aussi « Louise (Take II) » : on garde le titre entier.
         titres = [m.group(1).strip(), m.group(2).strip(), titre]
+    # « La Sentinelle / La Vie des morts » : plusieurs films dans un article.
+    titres = [morceau.strip() for t in titres for morceau in ([t] + (t.split(" / ") if " / " in t else []))]
+    # « Les Contes de l'âge d'or » que TMDB appelle « Contes de l'âge d'or ».
+    # Seulement pour le titre principal, pour ne pas multiplier les recherches.
+    if re.match(r"^(les|le|la|l['’]|the|a|an)\b\s*\S", titres[0], flags=re.I):
+        titres.append(re.sub(r"^(les|le|la|l['’]|the|a|an)\s*", "", titres[0], flags=re.I))
     uniques = []
     for t in titres:
         if normaliser(t) and normaliser(t) not in [normaliser(u) for u in uniques]:

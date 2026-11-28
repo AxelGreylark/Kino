@@ -33,12 +33,20 @@ class Rattacher(unittest.TestCase):
     def test_titres(self):
         self.assertEqual(rattacher.titres_de("La Somme de toutes les peurs (The Sum of all fears)"),
                          ["La Somme de toutes les peurs", "The Sum of all fears",
-                          "La Somme de toutes les peurs (The Sum of all fears)"])
+                          "La Somme de toutes les peurs (The Sum of all fears)",
+                          "Somme de toutes les peurs"])
         self.assertEqual(rattacher.recherches_de({"titre": "Lovers", "date": "1999-05-01"}),
                          [("Lovers", None), ("Lovers", 1999), ("Lovers", 1998)])
         self.assertEqual(rattacher.titres_de("Ce que je sais d’elle… d’un simple regard…"),
                          ["Ce que je sais d’elle… d’un simple regard"])
         self.assertEqual(rattacher.normaliser("L’Étoffe des héros"), "l etoffe des heros")
+        self.assertEqual(rattacher.titres_de("Les Contes de l’âge d’or"),
+                         ["Les Contes de l’âge d’or", "Contes de l’âge d’or"])
+        self.assertEqual(rattacher.titres_de("La Sentinelle / La Vie des morts"),
+                         ["La Sentinelle / La Vie des morts", "La Sentinelle", "La Vie des morts",
+                          "Sentinelle / La Vie des morts"])
+        self.assertEqual(rattacher.titres_de("Lovers"), ["Lovers"])
+        self.assertEqual(rattacher.titres_de("Leon"), ["Leon"])
 
     def test_realisateur_cite(self):
         r = rattacher.rattacher_une(critique("Foxcatcher", 2015, "Le film de Bennett Miller, avec Carell."),
