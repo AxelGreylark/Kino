@@ -178,3 +178,23 @@ def extraire(dossier, sortie, rubriques=("cinema", "cinéma"), tout=False):
         "par année": dict(sorted(Counter((c["date"] or "?")[:4] for c in critiques).items())),
         "auteurs": Counter(c["auteur"] or "?" for c in critiques).most_common(10),
     }
+
+
+def principal(argv=None):
+    """Lancement autonome : python3 chronicart.py ~/Chronicart/api --sortie ~/Chronicart"""
+    import argparse
+    parseur = argparse.ArgumentParser(description="Critiques Chronic'art depuis une copie de l'API.")
+    parseur.add_argument("dossier", help="dossier contenant posts-*.json et categories.json")
+    parseur.add_argument("--sortie", help="où écrire les résultats (par défaut : le dossier lui-même)")
+    parseur.add_argument("--tout", action="store_true", help="toutes les rubriques, pas seulement le cinéma")
+    args = parseur.parse_args(argv)
+    bilan = extraire(Path(args.dossier).expanduser(), Path(args.sortie or args.dossier).expanduser(),
+                     tout=args.tout)
+    print(f"{bilan['critiques']} critiques sur {bilan['articles lus']} articles lus"
+          f" ({bilan['sans texte']} de moins de 50 mots), {bilan['images']} images à télécharger")
+    print("Par année : " + ", ".join(f"{a} {n}" for a, n in bilan["par année"].items()))
+    print("Auteurs : " + ", ".join(f"{a} ({n})" for a, n in bilan["auteurs"]))
+
+
+if __name__ == "__main__":
+    principal()
