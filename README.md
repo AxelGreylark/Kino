@@ -74,6 +74,32 @@ base : les notes vivront dans une base à part.
 Les postes et départements gardent leurs noms TMDB (en anglais) dans la base ;
 la traduction se fait à l'affichage.
 
+## Archive Chronic'art
+
+Le site de Chronic'art expose l'API WordPress : on en garde une copie brute,
+puis on en sort les critiques. Les textes restent la propriété du magazine et
+de leurs auteurs : archive personnelle, jamais republiée en entier.
+
+```sh
+# 1. Copie brute (≈ 140 requêtes, une par seconde)
+mkdir -p ~/Chronicart/api && cd ~/Chronicart/api
+curl -s "https://www.chronicart.com/wp-json/wp/v2/categories?per_page=100" > categories.json
+for page in $(seq 1 140); do
+  f=$(printf 'posts-%03d.json' $page)
+  curl -sf "https://www.chronicart.com/wp-json/wp/v2/posts?per_page=100&page=$page&orderby=id&order=asc&_embed=author,wp:term" -o "$f" || { rm -f "$f"; break; }
+  sleep 1
+done
+
+# 2. Critiques de cinéma (rubrique « cinema » et ses sous-rubriques)
+cd ~/Kino
+python3 -m kino chronicart ~/Chronicart/api --sortie ~/Chronicart
+```
+
+Résultat dans `~/Chronicart` : `critiques.jsonl` (une critique par ligne :
+titre, date, auteur, rubriques, mots-clés, chapeau, texte, lien, images),
+`critiques/AAAA/<id>-<slug>.md` pour la lecture ou l'import dans Momo, et
+`images.txt`, les images à télécharger à part. `--tout` garde toutes les rubriques.
+
 ## Tests
 
 ```sh
