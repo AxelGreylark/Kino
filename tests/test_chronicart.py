@@ -60,6 +60,20 @@ class Extraction(unittest.TestCase):
         self.assertIn('source: "https://www.chronicart.com/a-1/"', md)
         self.assertIn("# L’Heure d’été", md)
 
+    def test_auteurs_depuis_les_pages_auteur(self):
+        (self.dossier / "auteurs.tsv").write_text(
+            "7\tMarie Curie, auteur sur Chronic&#039;art\n8\tPage introuvable - Chronic'art\n",
+            encoding="utf-8")
+        self.assertEqual(chronicart.lire_auteurs(self.dossier), {7: "Marie Curie"})
+        chronicart.extraire(self.dossier, self.dossier)
+        seconde = [json.loads(l) for l in (self.dossier / "critiques.jsonl").read_text().splitlines()][1]
+        self.assertEqual(seconde["auteur"], "Marie Curie")
+
+    def test_date_nulle(self):
+        a = article(4, [1], "<p>x</p>")
+        a["date"] = "-0001-11-30T00:00:00"
+        self.assertIsNone(chronicart.critique(a)["date"])
+
     def test_tout(self):
         self.assertEqual(chronicart.extraire(self.dossier, self.dossier, tout=True)["critiques"], 3)
 

@@ -100,7 +100,25 @@ def _termes(article):
     return cats, tags
 
 
-def critique(article, noms_categories=None):
+def lire_auteurs(dossier):
+    """auteurs.tsv : « id<TAB>titre de la page auteur », construit à part.
+
+    Le site ne livre pas les noms par l'API ; la page /?author=ID, elle, les
+    affiche dans son titre (« Jean Dupont, auteur à Chronic'art » ou proche).
+    On garde ce qui précède le premier séparateur."""
+    fichier = Path(dossier) / "auteurs.tsv"
+    noms = {}
+    if not fichier.is_file():
+        return noms
+    for ligne in fichier.read_text(encoding="utf-8").splitlines():
+        ident, _, titre = ligne.partition("\t")
+        nom = re.split(r",| \| | [–—-] | :: ", html.unescape(titre).strip(), maxsplit=1)[0].strip()
+        if ident.strip().isdigit() and nom and "chronic" not in nom.lower() and "introuvable" not in nom.lower():
+            noms[int(ident)] = nom
+    return noms
+
+
+def critique(article, noms_categories=None, noms_auteurs=None):
     corps, images = texte(_rendu(article.get("content")))
     chapeau, _ = texte(_rendu(article.get("excerpt")))
     cats, tags = _termes(article)
@@ -108,10 +126,11 @@ def critique(article, noms_categories=None):
         cats = [noms_categories[i] for i in article.get("categories") or [] if i in noms_categories]
     auteurs = (article.get("_embedded") or {}).get("author") or []
     auteur = html.unescape(auteurs[0].get("name", "")) if auteurs and auteurs[0].get("name") else None
+    auteur = auteur or (noms_auteurs or {}).get(article.get("author"))
     vignette = ((article.get("_embedded") or {}).get("wp:featuredmedia") or [{}])[0].get("source_url")
     return {
         "id": article["id"],
-        "date": article.get("date"),
+        "date": None if (article.get("date") or "-").startswith("-") else article.get("date"),
         "modifie": article.get("modified"),
         "titre": html.unescape(re.sub(r"<[^>]+>", "", _rendu(article.get("title")))).strip(),
         "slug": article.get("slug"),
@@ -145,6 +164,7 @@ def extraire(dossier, sortie, rubriques=("cinema", "cinéma"), tout=False):
     if not articles:
         raise SystemExit(f"Aucun fichier posts-*.json lisible dans {dossier}")
     noms = {c["id"]: html.unescape(c.get("name", "")) for c in categories}
+    auteurs = lire_auteurs(dossier)
     ids = None if tout else rubrique(categories, *rubriques)
     if ids is not None and not ids:
         raise SystemExit(f"Aucune rubrique « {', '.join(rubriques)} » dans categories.json")
@@ -154,7 +174,7 @@ def extraire(dossier, sortie, rubriques=("cinema", "cinéma"), tout=False):
         if a.get("id") in vus or (ids is not None and not ids & set(a.get("categories") or [])):
             continue
         vus.add(a["id"])
-        critiques.append(critique(a, noms))
+        critiques.append(critique(a, noms, auteurs))
     critiques.sort(key=lambda c: (c["date"] or "", c["id"]))
 
     sortie = Path(sortie)
@@ -163,7 +183,7 @@ def extraire(dossier, sortie, rubriques=("cinema", "cinéma"), tout=False):
         for c in critiques:
             f.write(json.dumps(c, ensure_ascii=False) + "\n")
     for c in critiques:
-        annee = (c["date"] or "0000")[:4]
+        annee = (c["date"] or "sans-date")[:4] if c["date"] else "sans-date"
         chemin = sortie / "critiques" / annee / f"{c['id']}-{c['slug'] or 'sans-titre'}.md"
         chemin.parent.mkdir(exist_ok=True)
         chemin.write_text(_markdown(c), encoding="utf-8")
@@ -176,7 +196,7 @@ def extraire(dossier, sortie, rubriques=("cinema", "cinéma"), tout=False):
         "sans texte": sum(1 for c in critiques if c["mots"] < 50),
         "images": len(images),
         "par année": dict(sorted(Counter((c["date"] or "?")[:4] for c in critiques).items())),
-        "auteurs": Counter(c["auteur"] or "?" for c in critiques).most_common(10),
+        "auteurs": Counter(c["auteur"] or f"n°{c['auteur_id']}" for c in critiques).most_common(10),
     }
 
 
