@@ -5,7 +5,7 @@ import json
 from datetime import date
 from pathlib import Path
 
-from . import distant, itunes, momo, requetes, site, telerama
+from . import chronicart, distant, itunes, momo, rattacher, requetes, site, telerama
 from .base import ouvrir
 from .catalogue import construire, lire_nyt
 from .config import charger
@@ -176,6 +176,26 @@ def cmd_personne(con, config, args):
         print(f"  {'✓' if f['vu'] else ' '} {f['annee'] or '    '}  {f['titre']} — {f['postes']}")
 
 
+def cmd_chronicart(con, config, args):
+    bilan = chronicart.extraire(args.dossier, args.sortie or args.dossier, tout=args.tout)
+    print(f"{bilan['critiques']} critiques sur {bilan['articles lus']} articles lus"
+          f" ({bilan['sans texte']} de moins de 50 mots), {bilan['images']} images à télécharger")
+    print("Par année : " + ", ".join(f"{a} {n}" for a, n in bilan["par année"].items()))
+    print("Auteurs : " + ", ".join(f"{a} ({n})" for a, n in bilan["auteurs"]))
+
+
+def cmd_rattacher(con, config, args):
+    from pathlib import Path
+    critiques = Path(args.critiques).expanduser()
+    sortie = Path(args.sortie).expanduser() if args.sortie else critiques.with_name("rattachements.jsonl")
+    cache = ouvrir(str(sortie.with_name("tmdb-cache.sqlite")))
+    try:
+        _, bilan = rattacher.rattacher(critiques, sortie, TMDB(cache, config, fraicheur_jours=365))
+    finally:
+        cache.close()
+    print(" · ".join(f"{n} {c}" for c, n in sorted(bilan.items(), key=lambda x: -x[1])) + f"  → {sortie}")
+
+
 def main(argv=None):
     parseur = argparse.ArgumentParser(prog="kino", description=__doc__)
     sous = parseur.add_subparsers(dest="commande", required=True)
@@ -224,8 +244,21 @@ def main(argv=None):
     s.add_argument("nom")
     s.set_defaults(action=cmd_personne)
 
+    s = sous.add_parser("chronicart", help="extraire les critiques d'une copie de l'API Chronic'art")
+    s.add_argument("dossier", help="dossier contenant posts-*.json et categories.json")
+    s.add_argument("--sortie", help="où écrire critiques.jsonl, critiques/ et images.txt (le dossier lui-même)")
+    s.add_argument("--tout", action="store_true", help="toutes les rubriques, pas seulement le cinéma")
+    s.set_defaults(action=cmd_chronicart, sans_base=True)
+
+    s = sous.add_parser("rattacher", help="relier chaque critique Chronic'art à son film TMDB")
+    s.add_argument("critiques", help="critiques.jsonl produit par la commande chronicart")
+    s.add_argument("--sortie", help="fichier de résultats (rattachements.jsonl à côté des critiques)")
+    s.set_defaults(action=cmd_rattacher, sans_base=True)
+
     args = parseur.parse_args(argv)
     config = charger()
+    if getattr(args, "sans_base", False):
+        return args.action(None, config, args)
     con = ouvrir(config.base)
     try:
         args.action(con, config, args)
