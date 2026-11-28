@@ -13,7 +13,7 @@ import unicodedata
 from difflib import SequenceMatcher
 from pathlib import Path
 
-CANDIDATS_VERIFIES = 4
+CANDIDATS_VERIFIES = 6
 
 
 def normaliser(texte):
@@ -29,8 +29,25 @@ def titres_de(titre):
     titres = [titre]
     m = re.match(r"^(.*?)\s*\(([^()]+)\)\s*$", titre)
     if m and m.group(1):
-        titres = [m.group(1).strip(), m.group(2).strip()]
-    return [t for t in titres if normaliser(t)]
+        # « Titre (Original) », mais aussi « Louise (Take II) » : on garde le titre entier.
+        titres = [m.group(1).strip(), m.group(2).strip(), titre]
+    uniques = []
+    for t in titres:
+        if normaliser(t) and normaliser(t) not in [normaliser(u) for u in uniques]:
+            uniques.append(t)
+    return uniques
+
+
+def recherches_de(critique):
+    """(titre, année ou None) : sans année, puis l'année de la critique et la précédente,
+    pour les titres courants dont le bon film n'est pas parmi les plus populaires."""
+    annee = _annee(critique.get("date"))
+    demandes = []
+    for t in titres_de(critique["titre"]):
+        demandes.append((t, None))
+        if annee:
+            demandes += [(t, annee), (t, annee - 1)]
+    return demandes
 
 
 def ressemblance(a, b):
@@ -81,16 +98,17 @@ def noms_cites(film, texte_normalise):
 
 
 def rattacher_une(critique, recherche, details):
-    """recherche(titre) → résultats TMDB ; details(id) → film avec credits."""
+    """recherche(titre, année) → résultats TMDB ; details(id) → film avec credits."""
     titres = titres_de(critique["titre"])
     annee = _annee(critique.get("date"))
     candidats = {}
-    for t in titres:
-        for f in recherche(t) or []:
+    for t, a in recherches_de(critique):
+        for f in recherche(t, a) or []:
             if not f.get("adult"):
                 candidats.setdefault(f["id"], f)
     if not candidats:
-        return {"id": critique["id"], "tmdb": None, "confiance": "aucun"}
+        return {"id": critique["id"], "titre_critique": critique["titre"], "tmdb": None,
+                "confiance": "aucun", "autres": []}
 
     def prescore(f):
         return score_titre(titres, f) + score_annee(annee, _annee(f.get("release_date")))
@@ -143,15 +161,18 @@ def rattacher(chemin_critiques, sortie, tmdb, journal=print):
     critiques = lire_critiques(chemin_critiques)
     langue = tmdb.config.langue
 
-    def demande_recherche(titre):
-        return ("/search/movie", {"query": titre, "language": langue, "include_adult": "false"})
+    def demande_recherche(titre, annee=None):
+        params = {"query": titre, "language": langue, "include_adult": "false"}
+        if annee:
+            params["year"] = str(annee)
+        return ("/search/movie", params)
 
     # Deux passes en parallèle pour remplir le cache, puis le calcul, sans réseau.
-    tmdb.precharger([demande_recherche(t) for c in critiques for t in titres_de(c["titre"])])
+    tmdb.precharger([demande_recherche(t, a) for c in critiques for t, a in recherches_de(c)])
     journal(f"recherches faites ({tmdb.appels} appels)")
 
-    def recherche(titre):
-        chemin, params = demande_recherche(titre)
+    def recherche(titre, annee=None):
+        chemin, params = demande_recherche(titre, annee)
         return ((tmdb.obtenir(chemin, **params) or {}).get("results") or [])[:10]
 
     a_detailler = set()

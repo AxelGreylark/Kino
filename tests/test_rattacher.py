@@ -21,7 +21,7 @@ RECHERCHE = {"Foxcatcher": [1, 2, 5], "Breathless": [3, 4],
              "La Somme de toutes les peurs": [], "The Sum of all fears": []}
 
 
-def recherche(titre):
+def recherche(titre, annee=None):
     return [dict(FILMS[i], credits=None) for i in RECHERCHE.get(titre, [])]
 
 
@@ -32,7 +32,10 @@ def critique(titre, annee, texte=""):
 class Rattacher(unittest.TestCase):
     def test_titres(self):
         self.assertEqual(rattacher.titres_de("La Somme de toutes les peurs (The Sum of all fears)"),
-                         ["La Somme de toutes les peurs", "The Sum of all fears"])
+                         ["La Somme de toutes les peurs", "The Sum of all fears",
+                          "La Somme de toutes les peurs (The Sum of all fears)"])
+        self.assertEqual(rattacher.recherches_de({"titre": "Lovers", "date": "1999-05-01"}),
+                         [("Lovers", None), ("Lovers", 1999), ("Lovers", 1998)])
         self.assertEqual(rattacher.titres_de("Ce que je sais d’elle… d’un simple regard…"),
                          ["Ce que je sais d’elle… d’un simple regard"])
         self.assertEqual(rattacher.normaliser("L’Étoffe des héros"), "l etoffe des heros")
@@ -66,6 +69,7 @@ class Rattacher(unittest.TestCase):
         r = rattacher.rattacher_une(critique("La Somme de toutes les peurs (The Sum of all fears)", 2002),
                                     recherche, FILMS.get)
         self.assertEqual((r["tmdb"], r["confiance"]), (None, "aucun"))
+        self.assertEqual(r["titre_critique"], "La Somme de toutes les peurs (The Sum of all fears)")
 
 
 if __name__ == "__main__":
