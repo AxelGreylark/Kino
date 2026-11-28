@@ -2,7 +2,7 @@
 
 import argparse
 
-from . import chronicart, requetes
+from . import chronicart, rattacher, requetes
 from .base import ouvrir
 from .catalogue import construire
 from .config import charger
@@ -77,6 +77,18 @@ def cmd_chronicart(con, config, args):
     print("Auteurs : " + ", ".join(f"{a} ({n})" for a, n in bilan["auteurs"]))
 
 
+def cmd_rattacher(con, config, args):
+    from pathlib import Path
+    critiques = Path(args.critiques).expanduser()
+    sortie = Path(args.sortie).expanduser() if args.sortie else critiques.with_name("rattachements.jsonl")
+    cache = ouvrir(str(sortie.with_name("tmdb-cache.sqlite")))
+    try:
+        _, bilan = rattacher.rattacher(critiques, sortie, TMDB(cache, config, fraicheur_jours=365))
+    finally:
+        cache.close()
+    print(" · ".join(f"{n} {c}" for c, n in sorted(bilan.items(), key=lambda x: -x[1])) + f"  → {sortie}")
+
+
 def main(argv=None):
     parseur = argparse.ArgumentParser(prog="kino", description=__doc__)
     sous = parseur.add_subparsers(dest="commande", required=True)
@@ -117,6 +129,11 @@ def main(argv=None):
     s.add_argument("--sortie", help="où écrire critiques.jsonl, critiques/ et images.txt (le dossier lui-même)")
     s.add_argument("--tout", action="store_true", help="toutes les rubriques, pas seulement le cinéma")
     s.set_defaults(action=cmd_chronicart, sans_base=True)
+
+    s = sous.add_parser("rattacher", help="relier chaque critique Chronic'art à son film TMDB")
+    s.add_argument("critiques", help="critiques.jsonl produit par la commande chronicart")
+    s.add_argument("--sortie", help="fichier de résultats (rattachements.jsonl à côté des critiques)")
+    s.set_defaults(action=cmd_rattacher, sans_base=True)
 
     args = parseur.parse_args(argv)
     config = charger()
