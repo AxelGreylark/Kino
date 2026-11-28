@@ -1,3 +1,5 @@
+import json
+import tempfile
 import unittest
 
 from kino import rattacher
@@ -52,6 +54,13 @@ class Rattacher(unittest.TestCase):
     def test_titre_original_homonyme(self):
         r = rattacher.rattacher_une(critique("Breathless", 2010), recherche, FILMS.get)
         self.assertEqual(r["tmdb"], 3)        # le film coréen, pas le remake de 1983
+
+    def test_separateurs_unicode_dans_le_texte(self):
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".jsonl", delete=False) as f:
+            for texte in ("une\u2028ligne\u2029puis\x85la suite\x1c", "normale"):
+                f.write(json.dumps({"id": 1, "titre": "x", "texte": texte}, ensure_ascii=False) + "\n")
+        critiques = rattacher.lire_critiques(f.name)
+        self.assertEqual([c["texte"] for c in critiques], ["une\u2028ligne\u2029puis\x85la suite\x1c", "normale"])
 
     def test_aucun_resultat(self):
         r = rattacher.rattacher_une(critique("La Somme de toutes les peurs (The Sum of all fears)", 2002),

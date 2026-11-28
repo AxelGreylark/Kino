@@ -132,8 +132,15 @@ def rattacher_une(critique, recherche, details):
     }
 
 
+def lire_critiques(chemin):
+    """Une critique par ligne. On coupe sur « \\n » seulement : splitlines() couperait
+    aussi sur U+2028 et ses cousins, que les textes du site contiennent."""
+    with open(chemin, encoding="utf-8", newline="") as f:
+        return [json.loads(l) for l in f.read().split("\n") if l.strip()]
+
+
 def rattacher(chemin_critiques, sortie, tmdb, journal=print):
-    critiques = [json.loads(l) for l in Path(chemin_critiques).read_text(encoding="utf-8").splitlines() if l.strip()]
+    critiques = lire_critiques(chemin_critiques)
     langue = tmdb.config.langue
 
     def demande_recherche(titre):
