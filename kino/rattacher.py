@@ -17,7 +17,8 @@ CANDIDATS_VERIFIES = 4
 
 
 def normaliser(texte):
-    texte = unicodedata.normalize("NFKD", texte or "").encode("ascii", "ignore").decode().lower()
+    texte = unicodedata.normalize("NFKD", texte or "")
+    texte = "".join(c for c in texte if not unicodedata.combining(c)).lower()   # accents ôtés, apostrophes gardées
     texte = texte.replace("&", " et ")
     return re.sub(r"[^a-z0-9]+", " ", texte).strip()
 
