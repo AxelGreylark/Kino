@@ -50,6 +50,9 @@ CREATE TABLE IF NOT EXISTS film (
     telerama       INTEGER,                    -- note Télérama en T (4 Bravo … 0 Bof, −1 Hélas)
     cahiers_annee  INTEGER,                    -- dans le top 10 des Cahiers du cinéma de cette année
     cahiers_rang   INTEGER,                    -- à ce rang (1 à 10)
+    chronicart     INTEGER,                    -- note de Chronicart sur 5
+    nyt_rang       INTEGER,
+    sortie_fr      TEXT,                       -- sortie en salle en France (TMDB release_dates), si connue                    -- rang dans les 100 meilleurs films du siècle du NYT
     mots_cles      TEXT,                       -- mots-clés TMDB (en anglais), séparés par |
     recompense     TEXT,
     selection      TEXT,                       -- festivals où le film a été sélectionné, séparés par « · »                       -- prix de festival, séparés par « · » (Wikidata)  -- cinéma indépendant (mot-clé ou distributeur TMDB)

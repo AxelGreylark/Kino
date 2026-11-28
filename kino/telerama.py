@@ -126,7 +126,8 @@ def rapprocher(con, critiques, reprises=True):
         if not candidats and reprises:  # ressorti en salle des années plus tard : le même titre, le même réalisateur
             candidats = [i for i, _ in meme_titre if realisateurs[i] & noms]
         if len(set(candidats)) == 1:
-            trouves[candidats[0]] = max(trouves.get(candidats[0], -2), t)
+            i = candidats[0]
+            trouves[i] = max(trouves[i], t) if i in trouves else t
         else:
             manques.append((titre, realisateur, annee, t))
     return trouves, manques

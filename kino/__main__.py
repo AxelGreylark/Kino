@@ -7,9 +7,9 @@ from pathlib import Path
 
 from . import distant, itunes, momo, requetes, site, telerama
 from .base import ouvrir
-from .catalogue import construire
+from .catalogue import construire, lire_nyt
 from .config import charger
-from .reseau import ErreurReseau
+from .reseau import ErreurReseau, lire_json
 from .sources import (lire_marques, lire_notes, lire_pas_vus, liste_visionnages, noter_visionnages, plex_films, plex_historique,
                       sans_echos, trakt_notes, trakt_visionnages)
 from .tmdb import TMDB, choisir
@@ -80,6 +80,7 @@ def cmd_sync(con, config, args):
         notes=list(trakt_notes(config)) if avec_trakt else [],
         plex=plex, seuil=args.seuil, a_l_affiche=tmdb.a_l_affiche(), itunes=itunes.sorties(tmdb),
         lus_momo=list(momo.lus_dans_momo(config.momo)), lire_web=telerama.telecharger,
+        lire_chronicart=lire_json, nyt=lire_nyt(),
     )
     print(f"{tmdb.appels} appels à TMDB (le reste vient du cache)")
     if ignores:

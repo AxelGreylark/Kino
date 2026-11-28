@@ -103,7 +103,7 @@ Brouillon de l'interface, avant l'app SwiftUI : un site statique régénéré à
   et éloigne des autres films de ses personnes.
 - **Nouveautés VOD** : les sorties récentes des classements iTunes France
   reliées à tes films.
-- **Dans Momo** : sur la fiche d'un film ou d'une personne, les articles de la
+- **Dans mes articles** : sur la fiche d'un film ou d'une personne, les articles de la
   bibliothèque Momo qui lui sont consacrés, ouverts dans l'app par un lien `feuillet://`.
 
 `python3 -m kino momo` (sur le Mac, avec Ollama) relie les articles de Momo aux

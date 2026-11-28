@@ -6,7 +6,9 @@ python3 -m kino.serveur --site /opt/kino/site --vus /opt/kino/vus.tsv"""
 
 import argparse
 import json
+import os
 import re
+import subprocess
 import threading
 from datetime import date
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -48,6 +50,114 @@ def seerr_statut(config, film, lire=lire_json):
     """« disponible », « demandé » ou « absent »."""
     fiche = lire(f"{config.seerr_url}/api/v1/movie/{_identifiant(film)}", {"X-Api-Key": config.seerr_cle})
     return STATUTS_SEERR.get(((fiche or {}).get("mediaInfo") or {}).get("status"), "absent")
+
+
+MEDIA = "/data/media"   # où Radarr range les films sur la mediabox, avant que le NAS ne les tire
+VIDEOS = (".mkv", ".mp4", ".m4v", ".avi", ".ts")
+
+
+def _cle_radarr(config):
+    try:
+        return re.search(r"<ApiKey>([^<]+)", Path(config.radarr_config).read_text()).group(1)
+    except (OSError, AttributeError):
+        return None
+
+
+def fichiers_serveur(dossier):
+    """{chemin: taille} des vidéos de ce dossier encore sur la mediabox."""
+    if not dossier or not str(dossier).startswith(MEDIA) or not os.path.isdir(dossier):
+        return {}
+    return {os.path.join(racine, f): os.path.getsize(os.path.join(racine, f))
+            for racine, _, noms in os.walk(dossier) for f in noms if f.lower().endswith(VIDEOS)}
+
+
+def transfert_en_cours():
+    """(fichier, octets déjà envoyés) que le NAS tire en ce moment : le rsync qui envoie depuis la
+    mediabox a le fichier ouvert, sa position est l'avancement. (None, 0) sinon."""
+    pids = subprocess.run(["pgrep", "-f", "rsync --server --sender"], capture_output=True, text=True).stdout.split()
+    for pid in pids:
+        try:
+            for fd in os.listdir(f"/proc/{pid}/fd"):
+                chemin = os.readlink(f"/proc/{pid}/fd/{fd}")
+                if chemin.startswith(MEDIA) and os.path.isfile(chemin):
+                    return chemin, int(re.search(r"pos:\s+(\d+)", Path(f"/proc/{pid}/fdinfo/{fd}").read_text()).group(1))
+        except (OSError, AttributeError):
+            continue
+    return None, 0
+
+
+SRT_FR = re.compile(r"\.(fr|fre|fra|french)(\.[a-z]+)*\.srt$", re.I)
+VERSION_SOUS_TITREE = re.compile(r"\b(VOSTFR|SUBFRENCH|SUBFR|VOST)\b", re.I)
+VERSION_FRANCAISE = re.compile(r"\b(MULTI|FRENCH|TRUEFRENCH|VFF|VFQ|VF2|VFI)\b", re.I)
+
+
+def _d_apres_le_nom(nom):
+    """Ce qu'annonce le nom d'une version : sous-titres, ou audio français (souvent avec sous-titres)."""
+    if VERSION_SOUS_TITREE.search(nom or ""):
+        return "Sous-titres français annoncés dans la version"
+    if VERSION_FRANCAISE.search(nom or ""):
+        return "Version française annoncée (audio, souvent avec sous-titres)"
+    return None
+
+
+def srt_francais(dossier):
+    """Les sous-titres français posés à côté du film (ajoutés par la recherche automatique ou livrés)."""
+    if not dossier or not os.path.isdir(dossier):
+        return []
+    return [f for _, _, noms in os.walk(dossier) for f in noms if SRT_FR.search(f)]
+
+
+def suivi(config, film, lire=lire_json, fichiers=fichiers_serveur, en_cours=transfert_en_cours, srt=srt_francais):
+    """Où en est un film, de la demande à Plex : {"statut", "progression"} avec statut « absent »,
+    « demandé », « trouvé » (Radarr a une version en file), « téléchargement », « transfert » (sur la
+    mediabox, en attente ou en cours vers le NAS) ou « disponible » ; progression en %, ou None.
+    Sans Radarr joignable, seulement ce qu'en dit Seerr. Et « sous_titres » : ce qu'on sait des
+    sous-titres français à cette étape (le nom de la version, puis l'analyse du fichier par Radarr,
+    puis les .srt à côté du film sur la mediabox ou le NAS), ou None."""
+    etat = {"statut": seerr_statut(config, film, lire), "progression": None}
+    cle = _cle_radarr(config)
+    if not cle or etat["statut"] == "absent":
+        return etat
+    try:
+        films = lire(f"{config.radarr_url}/api/v3/movie?tmdbId={_identifiant(film)}", {"X-Api-Key": cle}) or []
+        if not films:
+            return etat
+        radarr = films[0]
+        file = (lire(f"{config.radarr_url}/api/v3/queue?movieIds={radarr['id']}&pageSize=20", {"X-Api-Key": cle})
+                or {}).get("records") or []
+    except ErreurReseau:
+        return etat
+    if file:
+        r = file[0]
+        taille, reste = r.get("size") or 0, r.get("sizeleft") or 0
+        annonce = _d_apres_le_nom(r.get("title")) or "Sous-titres français non annoncés : cherchés une fois le film sur le NAS"
+        if r.get("trackedDownloadState") in ("importPending", "importing", "imported"):
+            return {"statut": "téléchargement", "progression": 100, "sous_titres": annonce}
+        if taille and reste < taille:
+            return {"statut": "téléchargement", "progression": round(100 * (1 - reste / taille)), "sous_titres": annonce}
+        return {"statut": "trouvé", "progression": None, "sous_titres": annonce}
+    sur_serveur = fichiers(radarr.get("path"))
+    if sur_serveur:
+        chemin, envoye = en_cours()
+        progression = round(100 * envoye / sur_serveur[chemin]) if chemin in sur_serveur and sur_serveur[chemin] else None
+        try:
+            fiches = lire(f"{config.radarr_url}/api/v3/moviefile?movieId={radarr['id']}", {"X-Api-Key": cle}) or []
+        except ErreurReseau:
+            fiches = []
+        langues = " / ".join(((f.get("mediaInfo") or {}).get("subtitles") or "") for f in fiches)
+        if re.search(r"\b(french|français|fre|fra)\b", langues, re.I) or srt(radarr.get("path")):
+            sous_titres = "Sous-titres français présents"
+        else:
+            sous_titres = (_d_apres_le_nom(" ".join(f.get("sceneName") or f.get("relativePath") or "" for f in fiches))
+                           or "Pas de sous-titres français dans le fichier : cherchés une fois sur le NAS")
+        return {"statut": "transfert", "progression": progression, "sous_titres": sous_titres}
+    if etat["statut"] == "disponible":
+        sur_nas = os.path.join(config.nas_films, os.path.basename(radarr.get("path") or "")) if radarr.get("path") else None
+        if sur_nas and os.path.isdir(sur_nas):
+            nom = " ".join(os.listdir(sur_nas))
+            etat["sous_titres"] = ("Sous-titres français présents" if srt(sur_nas)
+                                   else _d_apres_le_nom(nom) or "Sous-titres français pas encore trouvés (recherche toutes les heures)")
+    return etat
 
 
 def seerr_demander(config, film, lire=lire_json):
@@ -150,7 +260,7 @@ def gestionnaire(site, vus, config=None):
             if not (config and config.seerr_cle):
                 return self.send_error(503)
             try:
-                return self.repondre({"statut": seerr_statut(config, parse_qs(adresse.query)["film"][0])})
+                return self.repondre(suivi(config, parse_qs(adresse.query)["film"][0]))
             except (ValueError, KeyError):
                 return self.send_error(400)
             except ErreurReseau:
@@ -181,7 +291,7 @@ def gestionnaire(site, vus, config=None):
                 if not (config and config.seerr_cle):
                     return self.send_error(503)
                 seerr_demander(config, demande["film"])
-                return self.repondre({"statut": "demandé"})
+                return self.repondre({"statut": "demandé", "progression": None})
             except (ValueError, KeyError, TypeError):
                 return self.send_error(400)
             except ErreurReseau:

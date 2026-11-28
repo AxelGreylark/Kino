@@ -31,6 +31,9 @@ class Config:
     momo_modele: str = "gemma4:26b-mlx"
     seerr_url: str = "http://127.0.0.1:5055"
     seerr_cle: str = ""
+    radarr_url: str = "http://127.0.0.1:7878"
+    radarr_config: str = "/opt/mediabox/config/radarr/config.xml"   # sa clé d'API y est lue
+    nas_films: str = "/mnt/nas-film"   # les films du NAS, vus depuis la mediabox
 
 
 def lire_env(chemin):
@@ -75,4 +78,7 @@ def charger(env=None, fichier=".env"):
         momo_modele=v.get("MOMO_MODELE", "") or "gemma4:26b-mlx",
         seerr_url=(v.get("SEERR_URL", "") or "http://127.0.0.1:5055").rstrip("/"),
         seerr_cle=v.get("SEERR_CLE", ""),
+        radarr_url=(v.get("RADARR_URL", "") or "http://127.0.0.1:7878").rstrip("/"),
+        radarr_config=v.get("RADARR_CONFIG", "") or "/opt/mediabox/config/radarr/config.xml",
+        nas_films=v.get("NAS_FILMS", "") or "/mnt/nas-film",
     )

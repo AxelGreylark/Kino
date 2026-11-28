@@ -1,8 +1,9 @@
 """Reconstruit le catalogue : films vus → génériques → filmographies → sagas."""
 
-from datetime import date
+from datetime import date, timedelta
+from pathlib import Path
 
-from . import cahiers, requetes, telerama, wikidata, wikipedia
+from . import cahiers, notes_chronicart, requetes, telerama, wikidata, wikipedia
 from .sources import lire_notes
 from .base import POSTES_CLES, ROLES_CLES, vider_catalogue
 from .requetes import ANIMATION, GENRES_ECARTES, LONG_METRAGE
@@ -156,19 +157,44 @@ def _filmographie(con, p):
 
 def choisir_bande_annonce(videos, langue_originale=None):
     """Clé YouTube de la meilleure bande-annonce : en VO d'abord, puis en anglais, puis en français ;
-    officielle, puis la plus récente."""
+    officielle, puis la mieux définie (4K avant 1080p…), puis la plus récente."""
     candidates = [v for v in videos or [] if v.get("site") == "YouTube" and v.get("key")
                   and v.get("type") in ("Trailer", "Teaser")]
     candidates.sort(key=lambda v: v.get("published_at") or "", reverse=True)
     ordre = list(dict.fromkeys(x for x in (langue_originale, "en", "fr") if x))
     candidates.sort(key=lambda v: (v.get("type") != "Trailer",
                                    ordre.index(v.get("iso_639_1")) if v.get("iso_639_1") in ordre else len(ordre),
-                                   not v.get("official")))
+                                   not v.get("official"), -(v.get("size") or 0)))
     return candidates[0]["key"] if candidates else None
 
 
+SORTIE_FR_JOURS = 730   # films sortis depuis moins de deux ans (comme site.SORTIE_FR_ECART), à venir, en salle, sur iTunes
+
+
+def sortie_fr(corps):
+    """La date de sortie en salle en France d'après /movie/{id}/release_dates : la première sortie
+    nationale (type 3), à défaut la première sortie limitée (type 2) ; None si la France n'y est pas."""
+    for pays in (corps or {}).get("results") or []:
+        if pays.get("iso_3166_1") == "FR":
+            for genre in (3, 2):
+                dates = sorted(r["release_date"][:10] for r in pays.get("release_dates") or []
+                               if r.get("type") == genre and r.get("release_date"))
+                if dates:
+                    return dates[0]
+    return None
+
+
+NYT_100 = Path(__file__).parent / "donnees" / "nyt_100.tsv"
+
+
+def lire_nyt(chemin=NYT_100):
+    """[(rang, identifiant TMDB)] de la liste figée du NYT."""
+    lignes = (l.split("\t") for l in Path(chemin).read_text().splitlines() if l and not l.startswith("#"))
+    return [(int(l[0]), int(l[1])) for l in lignes]
+
+
 def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_affiche=(), itunes=(),
-               lus_momo=(), journal=print, lire_web=None):
+               lus_momo=(), journal=print, lire_web=None, lire_chronicart=None, nyt=()):
     """Vide puis remplit le catalogue. Renvoie les titres laissés de côté."""
     ignores = []
     vus = {}      # tmdb_id -> {(date, source)}
@@ -429,6 +455,28 @@ def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_a
                         [(*cahiers.annee_rang(v), i) for i, v in places.items()])
         journal(f"Cahiers du cinéma : {len(tops)} films dans les top 10, {len(places)} retrouvés")
 
+    # Les 100 meilleurs films du siècle du NYT (nyt : [(rang, identifiant TMDB)], voir lire_nyt) :
+    # au catalogue s'ils n'y sont pas, fiche et générique complets.
+    connus = {i for (i,) in con.execute("SELECT tmdb_id FROM film")}
+    tmdb.precharger([tmdb.demande_film(i) for _, i in nyt if i not in connus])
+    for rang, i in nyt:
+        if i not in connus and (f := tmdb.film(i)):
+            _film(con, f, complet=True)
+            _generique(con, f)
+        con.execute("UPDATE film SET nyt_rang = ? WHERE tmdb_id = ?", (rang, i))
+
+    # Notes de Chronicart (lire_chronicart : None, on s'en passe), de même.
+    if lire_chronicart:
+        critiques = notes_chronicart.notes(tmdb, lire=lire_chronicart, journal=journal)
+        notes_c, manques = telerama.rapprocher(con, critiques)
+        for critique, i in telerama.chercher_tous(tmdb, [m for m in manques if m[3] >= notes_chronicart.AJOUTER_DES]).items():
+            if (f := tmdb.film(i)) and i not in notes_c:
+                _film(con, f, complet=True)
+                _generique(con, f)
+            notes_c[i] = max(notes_c.get(i, -1), critique[3])
+        con.executemany("UPDATE film SET chronicart = ? WHERE tmdb_id = ?", [(n, i) for i, n in notes_c.items()])
+        journal(f"Chronicart : {len(critiques)} critiques notées, {len(notes_c)} films retrouvés")
+
     # Durée des films les mieux reliés : les filmographies ne la donnent pas, et sans elle un
     # court métrage passerait pour un film à voir. Deux tours, les courts écartés laissant
     # monter d'autres films.
@@ -442,6 +490,15 @@ def construire(con, config, tmdb, visionnages, notes=(), plex=(), seuil=2, a_l_a
         saga = f.get("belongs_to_collection") or {}
         con.execute("UPDATE film SET saga_id = ?, saga = ?, duree = COALESCE(duree, ?) WHERE tmdb_id = ?",
                     (saga.get("id"), saga.get("name"), f.get("runtime"), i))
+
+    # Dates de sortie en France : TMDB donne la première sortie mondiale (festival, États-Unis),
+    # souvent bien avant la sortie française. Pour les films récents, à l'affiche, sur iTunes ou à venir.
+    recents = [i for (i,) in con.execute(
+        "SELECT tmdb_id FROM film WHERE a_l_affiche = 1 OR itunes IS NOT NULL OR date_sortie >= ?",
+        ((date.today() - timedelta(days=SORTIE_FR_JOURS)).isoformat(),))]
+    tmdb.precharger([(f"/movie/{i}/release_dates", {}) for i in recents])
+    con.executemany("UPDATE film SET sortie_fr = ? WHERE tmdb_id = ?",
+                    [(jour, i) for i in recents if (jour := sortie_fr(tmdb.obtenir(f"/movie/{i}/release_dates")))])
 
     # Les films très bien notés aussi : pépites et films hors de mes habitudes en viennent.
     bien_notes = [i for (i,) in con.execute(

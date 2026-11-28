@@ -1,4 +1,4 @@
-"""Page « Tes goûts » : mon historique en graphiques (genres, pays, époques, notes, notoriété,
+"""Page « Mes goûts » : mon historique en graphiques (genres, pays, époques, notes, notoriété,
 affinités, personnes). Tout se calcule à la génération, sur les films vus et notes.tsv ; les
 barres sont du HTML et du CSS, chaque valeur est écrite à côté de sa barre."""
 
@@ -93,8 +93,8 @@ def avis_critique(f):
 
 
 def desaccords(d, avis=avis_public):
-    """([(film, ma note, l'avis sur 5)] des films que j'aime plus que le public (ou la critique,
-    selon `avis`), puis de ceux que j'aime moins), les plus grands écarts d'abord."""
+    """([(film, ma note, l'avis sur 5)] des films que j’aime plus que le public (ou la critique,
+    selon `avis`), puis de ceux que j’aime moins), les plus grands écarts d'abord."""
     ecarts = []
     for i, note in d.notes.items():
         public = avis(d.films.get(i) or {}) if i in d.vus else None
@@ -113,7 +113,7 @@ def _tuiles_desaccord(d, films, qui):
         f'<li class=tuile><a class=visuel href="{site._url_film(i)}">'
         f'{site._image(d.films[i].get("affiche"), "w185", "affiche", d.titre(i))}</a>'
         f'<a href="{site._url_film(i)}">{escape(d.titre(i))}</a> <span class=annee>{d.films[i].get("annee") or ""}</span>'
-        f'<span class=quand><b>toi {_n(note, 1)}</b> · {qui} {_n(public, 1)}</span></li>'
+        f'<span class=quand><b>moi {_n(note, 1)}</b> · {qui} {_n(public, 1)}</span></li>'
         for i, note, public in films) + "</ul>"
 
 
@@ -123,7 +123,7 @@ def _anime(d, i):
 
 def realisateurs_notes(d, poste="Director", minimum=None):
     """[(personne, moyenne de mes notes, [(film, note)])] des personnes à ce poste (rôles principaux
-    seulement pour les acteurs) dont j'ai noté au moins `minimum` films, de la plus aimée à la moins
+    seulement pour les acteurs) dont j’ai noté au moins `minimum` films, de la plus aimée à la moins
     aimée ; le classement tire vers ma moyenne celles notées sur peu de films."""
     minimum = minimum or REALISATEUR_NOTES_MIN
     if not d.notes:
@@ -187,7 +187,7 @@ def _longs_metrages(d, p):
 
 
 def filmographies_completes(d):
-    """[(réalisateur, [films par date])] des réalisateurs dont j'ai vu tous les longs métrages (au moins
+    """[(réalisateur, [films par date])] des réalisateurs dont j’ai vu tous les longs métrages (au moins
     COMPLETE_TOUT_MIN), les plus prolifiques d'abord ; un coréalisateur dont les films sont déjà dans
     une autre ligne n'en a pas."""
     resultat = []
@@ -205,7 +205,7 @@ def filmographies_completes(d):
 
 def filmographies_presque_completes(d):
     """[(réalisateur, films vus, [films à voir])] des réalisateurs dont la filmographie est connue et
-    dont j'ai vu au moins COMPLETE_PART_MIN des longs métrages sortis, sans les avoir tous vus."""
+    dont j’ai vu au moins COMPLETE_PART_MIN des longs métrages sortis, sans les avoir tous vus."""
     resultat = []
     for p in d.personnes:
         films = _longs_metrages(d, p) or []
@@ -250,12 +250,12 @@ correlation = interets.correlation
 def _accord(r):
     if r is None:
         return "pas assez de films"
-    return ("tu vas franchement à contre-courant" if r < 0 else "tu ne suis presque pas" if r < .2
-            else "tu suis de loin" if r < .4 else "tu suis assez" if r < .6 else "tu suis de près")
+    return ("je vais franchement à contre-courant" if r < 0 else "je ne les suis presque pas" if r < .2
+            else "je les suis de loin" if r < .4 else "je les suis assez" if r < .6 else "je les suis de près")
 
 
 def sagas(d):
-    """[(saga, moyenne, [(film, note)] par date de sortie)] des sagas dont j'ai noté au moins
+    """[(saga, moyenne, [(film, note)] par date de sortie)] des sagas dont j’ai noté au moins
     SAGA_NOTES_MIN volets, de la plus aimée à la moins aimée."""
     volets = defaultdict(list)
     for i, note in d.notes.items():
@@ -307,7 +307,7 @@ def page(d):
     genres = sorted(par_genre.items(), key=lambda e: -len(e[1]))[:PAR_LISTE]
     fig_genres = _figure(
         "Genres",
-        (f"{escape(site._genre_court(genres[0][0]).capitalize())} en tête : {_pourcent(len(genres[0][1]), total)} de tes films. "
+        (f"{escape(site._genre_court(genres[0][0]).capitalize())} en tête : {_pourcent(len(genres[0][1]), total)} de mes films. "
          "Un film compte dans chacun de ses genres.") if genres else "",
         _barres([(escape(site._genre_court(g)), len(fs), note_moyenne(fs)) for g, fs in genres]))
 
@@ -320,7 +320,7 @@ def page(d):
     hors_us = sum(1 for i in vus if site._pays(d.films[i]) and "US" not in site._pays(d.films[i]))
     fig_pays = _figure(
         "Pays",
-        f"{len(pays)} pays de production ; {_pourcent(hors_us, total)} de tes films sans les États-Unis. "
+        f"{len(pays)} pays de production ; {_pourcent(hors_us, total)} de mes films sans les États-Unis. "
         "Une coproduction compte pour chacun de ses pays.",
         _barres([(escape(site.PAYS.get(p, p)), len(fs), note_moyenne(fs)) for p, fs in pays[:PAR_LISTE]]))
 
@@ -342,8 +342,8 @@ def page(d):
     par_note = Counter(notes.values())
     frequente = max(par_note, key=lambda n: par_note[n], default=None)
     fig_notes = _figure(
-        "Tes notes",
-        (f"{_n(len(notes))} films notés, {_n(moyenne, 2)}/5 en moyenne ; ta note la plus fréquente : {_n(frequente)}/5."
+        "Mes notes",
+        (f"{_n(len(notes))} films notés, {_n(moyenne, 2)}/5 en moyenne ; ma note la plus fréquente : {_n(frequente)}/5."
          if notes else "Aucun film noté pour l'instant."),
         _colonnes([(_n(n / 2), par_note.get(n / 2, 0), f"{_n(n / 2)}/5 : {par_note.get(n / 2, 0)} films")
                    for n in range(1, 11)]))
@@ -352,7 +352,7 @@ def page(d):
     tranches = [(nom, [i for i in vus if de <= (d.films[i].get("votes") or 0) < a]) for de, a, nom in NOTORIETE]
     fig_notoriete = _figure(
         "Notoriété",
-        f"D'après les votes TMDB : {_pourcent(len(tranches[0][1]) + len(tranches[1][1]), total)} de tes films "
+        f"D'après les votes TMDB : {_pourcent(len(tranches[0][1]) + len(tranches[1][1]), total)} de mes films "
         "ont moins de 5 000 votes.",
         _colonnes([(nom, len(fs), f"{nom} : {len(fs)} films, {note_moyenne(fs)}") for nom, fs in tranches]))
 
@@ -369,9 +369,9 @@ def page(d):
     cinemas = extremes([te for te in traits if te[0][0] != "mot"],
                        lambda t: interets.nom_trait(t).removeprefix("le cinéma des ").capitalize())
     fig_affinites = _figure(
-        "Ce que tu aimes plus, ou moins",
-        f"L'écart de tes notes à ta moyenne ({_n(moyenne, 2)}/5), freiné quand il y a peu de films : c'est ce que "
-        "l'algorithme retient de tes goûts. « Pas pour moi » compte comme un 2/5, « M'intéresse » comme un 4/5.",
+        "Ce que j’aime plus, ou moins",
+        f"L'écart de mes notes à ma moyenne ({_n(moyenne, 2)}/5), freiné quand il y a peu de films : c'est ce que "
+        "l'algorithme retient de mes goûts. « Pas pour moi » compte comme un 2/5, « M'intéresse » comme un 4/5.",
         f"<div class=deux><div><h3>Genres, cinémas, époques</h3>{cinemas}</div>"
         f"<div><h3>Thèmes TMDB</h3>{themes}</div></div>")
 
@@ -384,7 +384,7 @@ def page(d):
     nom_langue = lambda l: interets.LANGUES.get(l, l).removeprefix("le cinéma ")
     fig_langues = _figure(
         "Langues originales",
-        f"{len(par_langue)} langues ; {_pourcent(total - len(par_langue.get('en', [])), total)} de tes films "
+        f"{len(par_langue)} langues ; {_pourcent(total - len(par_langue.get('en', [])), total)} de mes films "
         "ne sont pas en anglais.",
         _barres([(escape(nom_langue(l)), len(fs), note_moyenne(fs)) for l, fs in langues]))
 
@@ -392,26 +392,26 @@ def page(d):
     defendus, boudes = desaccords(d)
     fig_desaccords = _figure(
         "Contre l'avis du public",
-        f"Ta note face à celle du public TMDB (ramenée sur 5), pour les films d'au moins {_n(DESACCORD_VOTES_MIN)} "
+        f"Ma note face à celle du public TMDB (ramenée sur 5), pour les films d'au moins {_n(DESACCORD_VOTES_MIN)} "
         f"votes, avec au moins {_n(DESACCORD_MIN)} point d'écart.",
-        f"<div class=deux><div><h3>Tu les aimes, le public moins</h3>{_tuiles_desaccord(d, defendus, 'public')}</div>"
-        f"<div><h3>Le public les aime, toi moins</h3>{_tuiles_desaccord(d, boudes, 'public')}</div></div>")
+        f"<div class=deux><div><h3>Je les aime, le public moins</h3>{_tuiles_desaccord(d, defendus, 'public')}</div>"
+        f"<div><h3>Le public les aime, moi moins</h3>{_tuiles_desaccord(d, boudes, 'public')}</div></div>")
     defendus, boudes = desaccords(d, avis_critique)
     fig_critique = _figure(
         "Contre l'avis de la critique",
-        f"Ta note face à la critique ramenée sur 5 : Metacritic, sinon la part de critiques positives sur "
+        f"Ma note face à la critique ramenée sur 5 : Metacritic, sinon la part de critiques positives sur "
         f"Rotten Tomatoes (d'après Wikidata), avec au moins {_n(DESACCORD_MIN)} point d'écart.",
-        f"<div class=deux><div><h3>Tu les aimes, la critique moins</h3>{_tuiles_desaccord(d, defendus, 'critique')}</div>"
-        f"<div><h3>La critique les aime, toi moins</h3>{_tuiles_desaccord(d, boudes, 'critique')}</div></div>")
+        f"<div class=deux><div><h3>Je les aime, la critique moins</h3>{_tuiles_desaccord(d, defendus, 'critique')}</div>"
+        f"<div><h3>La critique les aime, moi moins</h3>{_tuiles_desaccord(d, boudes, 'critique')}</div></div>")
 
     # Réalisateurs adorés et détestés
     classement = realisateurs_notes(d)
     fig_realisateurs = _figure(
-        "Tes réalisateurs",
-        f"D'après tes notes, pour les réalisateurs dont tu as noté au moins {REALISATEUR_NOTES_MIN} films ; "
+        "Mes réalisateurs",
+        f"D'après mes notes, pour les réalisateurs dont j’ai noté au moins {REALISATEUR_NOTES_MIN} films ; "
         "une moyenne sur peu de films compte moins.",
-        f"<div class=deux>{_realisateur(d, 'Celui que tu adores', *classement[0], classement[1:1 + REALISATEURS_SUIVANTS])}"
-        f"{_realisateur(d, 'Celui que tu détestes', *classement[-1], classement[-2:-2 - REALISATEURS_SUIVANTS:-1])}</div>"
+        f"<div class=deux>{_realisateur(d, 'Celui que j’adore', *classement[0], classement[1:1 + REALISATEURS_SUIVANTS])}"
+        f"{_realisateur(d, 'Celui que je déteste', *classement[-1], classement[-2:-2 - REALISATEURS_SUIVANTS:-1])}</div>"
         if len(classement) >= 2 else "<p class=discret>Pas assez de films notés.</p>")
 
     # Réalisatrices et réalisateurs (genre selon TMDB)
@@ -425,12 +425,12 @@ def page(d):
     realisatrices = Counter(p for ps in par_film.values() for p in ps if genre(p) == 1)
     fig_genre = _figure(
         "Réalisatrices et réalisateurs",
-        "Selon le genre renseigné sur TMDB." + (f" Tu notes {_n(note_f, 1)}/5 en moyenne les films réalisés par une femme, "
+        "Selon le genre renseigné sur TMDB." + (f" Je note {_n(note_f, 1)}/5 en moyenne les films réalisés par une femme, "
                                                f"{_n(note_h, 1)}/5 ceux réalisés par des hommes." if note_f and note_h else ""),
         f"<h3>Les personnes</h3>{_repartition(personnes)}"
-        f"<h3>Tes films</h3><p class=sous-titre>Un film compte pour une femme dès qu'une réalisatrice le cosigne.</p>"
+        f"<h3>Mes films</h3><p class=sous-titre>Un film compte pour une femme dès qu'une réalisatrice le cosigne.</p>"
         f"{_repartition(films_genre)}"
-        + (f"<h3>Tes réalisatrices les plus vues</h3>"
+        + (f"<h3>Mes réalisatrices les plus vues</h3>"
            + _barres([(site._lien_personne(d, p), n, "") for p, n in realisatrices.most_common(REALISATRICES)])
            if realisatrices else ""))
 
@@ -440,8 +440,8 @@ def page(d):
     r_public, r_critique = (None if r is None else round(r, 2) for r in (r_public, r_critique))
     fmt = lambda r: "—" if r is None else _n(r, 2)
     fig_independance = _figure(
-        "Ton indépendance",
-        "La corrélation entre tes notes et celles des autres : 1, tu notes comme eux ; 0, aucun rapport ; "
+        "Mon indépendance",
+        "La corrélation entre mes notes et celles des autres : 1, je note comme eux ; 0, aucun rapport ; "
         "en dessous de 0, à l'inverse.",
         f"<dl class=stats><div><dt>{fmt(r_public)}</dt><dd>avec le public TMDB : {_accord(r_public)} l'avis du public</dd></div>"
         f"<div><dt>{fmt(r_critique)}</dt><dd>avec la critique : {_accord(r_critique)} l'avis de la critique</dd></div></dl>")
@@ -449,10 +449,10 @@ def page(d):
     # Sagas
     classement_sagas = sagas(d)
     fig_sagas = _figure(
-        "Tes sagas",
-        f"Ta note volet par volet, pour les sagas dont tu as noté au moins {SAGA_NOTES_MIN} films.",
-        f"<div class=deux>{_saga(d, 'Celle que tu préfères', *classement_sagas[0])}"
-        f"{_saga(d, 'Celle que tu aimes le moins', *classement_sagas[-1])}</div>"
+        "Mes sagas",
+        f"Ma note volet par volet, pour les sagas dont j’ai noté au moins {SAGA_NOTES_MIN} films.",
+        f"<div class=deux>{_saga(d, 'Celle que je préfère', *classement_sagas[0])}"
+        f"{_saga(d, 'Celle que j’aime le moins', *classement_sagas[-1])}</div>"
         + "<p class=autres>Les autres : " + " · ".join(f"{escape(nom)} {_n(m, 1)}" for nom, m, _ in classement_sagas[1:-1]) + "</p>"
         if len(classement_sagas) >= 2 else "<p class=discret>Pas assez de sagas notées.</p>")
 
@@ -463,7 +463,7 @@ def page(d):
     connus = sum(len(fs) for _, fs in tranches_budget)
     fig_budget = _figure(
         "Budget et note",
-        f"Ta note moyenne selon le budget du film ({_n(connus)} films notés au budget connu).",
+        f"Ma note moyenne selon le budget du film ({_n(connus)} films notés au budget connu).",
         _barres([(escape(nom), m, f"{len(fs)} films") for nom, m, fs in moyennes_budget], 5))
 
     # Festivals
@@ -476,8 +476,8 @@ def page(d):
     autres = [i for i in notes if not d.films[i].get("recompense") and not d.films[i].get("selection")]
     fig_festivals = _figure(
         "Festivals",
-        f"{_pourcent(len(primes) + len(selectionnes), len(notes))} de tes films notés sont passés par un grand "
-        "festival. Ta note moyenne :",
+        f"{_pourcent(len(primes) + len(selectionnes), len(notes))} de mes films notés sont passés par un grand "
+        "festival. Ma note moyenne :",
         _barres([(nom, _moyenne([notes[i] for i in fs]), f"{len(fs)} films") for nom, fs in
                  (("primés", primes), ("sélectionnés", selectionnes), ("ni l'un ni l'autre", autres)) if fs], 5)
         + "<h3>Par festival</h3>"
@@ -490,8 +490,8 @@ def page(d):
         compte = Counter(p for i in vus for p in {c["personne_id"] for c in d.credits_film[i] if c["poste"] == poste})
         blocs.append(f"<div><h3>{nom}</h3>" + _barres([
             (site._lien_personne(d, p), n, "") for p, n in compte.most_common(PERSONNES)]) + "</div>")
-    fig_personnes = _figure("Les personnes que tu suis sans le savoir",
-                            "Combien de tes films chacun a faits, par métier.",
+    fig_personnes = _figure("Les personnes que je suis sans le savoir",
+                            "Combien de mes films chacun a faits, par métier.",
                             f"<div class=quatre>{''.join(blocs)}</div>")
 
     # 5. Acteurs et actrices
@@ -499,10 +499,10 @@ def page(d):
                                                               if c["poste"] == "Actor" and c["cle"]}.values())
     classement_acteurs = realisateurs_notes(d, "Actor", ACTEUR_NOTES_MIN)
     fig_acteurs = _figure(
-        "Tes acteurs et actrices",
-        f"Les rôles principaux, sans les films d'animation. D'après tes notes, pour ceux dont tu as noté au moins {ACTEUR_NOTES_MIN} films.",
-        (f"<div class=deux>{_realisateur(d, 'Celui ou celle que tu adores', *classement_acteurs[0], classement_acteurs[1:1 + REALISATEURS_SUIVANTS], 6)}"
-         f"{_realisateur(d, 'Celui ou celle que tu fuis', *classement_acteurs[-1], classement_acteurs[-2:-2 - REALISATEURS_SUIVANTS:-1], 6)}</div>"
+        "Mes acteurs et actrices",
+        f"Les rôles principaux, sans les films d'animation. D'après mes notes, pour ceux dont j’ai noté au moins {ACTEUR_NOTES_MIN} films.",
+        (f"<div class=deux>{_realisateur(d, 'Celui ou celle que j’adore', *classement_acteurs[0], classement_acteurs[1:1 + REALISATEURS_SUIVANTS], 6)}"
+         f"{_realisateur(d, 'Celui ou celle que je fuis', *classement_acteurs[-1], classement_acteurs[-2:-2 - REALISATEURS_SUIVANTS:-1], 6)}</div>"
          if len(classement_acteurs) >= 2 else "")
         + "<h3>Les plus vus</h3><div class=quatre>"
         + "".join(f"<div>{_barres([(site._lien_personne(d, p), n, '') for p, n in tranche])}</div>"
@@ -512,7 +512,7 @@ def page(d):
     liste_duos = duos(d)
     fig_duos = _figure(
         "Les équipes fidèles",
-        "Les duos réalisateur et collaborateur qui reviennent le plus dans tes films.",
+        "Les duos réalisateur et collaborateur qui reviennent le plus dans mes films.",
         _barres([(f"{site._lien_personne(d, r)} × {site._lien_personne(d, q)}", n, poste) for r, q, poste, n in liste_duos],
                 classe="barres larges"))
 
@@ -521,8 +521,8 @@ def page(d):
     tout_vu = filmographies_completes(d)
     fig_completes = _figure(
         "Tout vu, ou presque",
-        f"Les réalisateurs dont tu as vu tous les longs métrages (au moins {COMPLETE_TOUT_MIN}), puis ceux dont "
-        f"tu en as vu au moins {round(COMPLETE_PART_MIN * 100)} %, et ce qui te manque.",
+        f"Les réalisateurs dont j’ai vu tous les longs métrages (au moins {COMPLETE_TOUT_MIN}), puis ceux dont "
+        f"j’en ai vu au moins {round(COMPLETE_PART_MIN * 100)} %, et ce qui me manque.",
         ("<h3>Tout vu</h3><ul class=completes>" + "".join(
             f'<li><span class=nom>{site._lien_personne(d, p)}</span> <b>{len(fs)}/{len(fs)}</b>'
             f'<span class=piste><i style="--v:1"></i></span>'
@@ -531,7 +531,7 @@ def page(d):
         + "<ul class=completes>" + "".join(
             f'<li><span class=nom>{site._lien_personne(d, p)}</span> <b>{n}/{n + len(manque)}</b>'
             f'<span class=piste><i style="--v:{n / (n + len(manque)):.3f}"></i></span>'
-            f'<span class=detail>Il te manque : ' + ", ".join(site._lien_film(d, i) for i in manque) + "</span></li>"
+            f'<span class=detail>Il me manque : ' + ", ".join(site._lien_film(d, i) for i in manque) + "</span></li>"
             for p, n, manque in completes) + "</ul>" if completes else "<p class=discret>Aucun pour l'instant.</p>")
 
     # 8. Durée
@@ -539,7 +539,7 @@ def page(d):
                  for de, a, nom in DUREES]
     fig_duree = _figure(
         "Durée et note",
-        "Ta note moyenne selon la durée du film.",
+        "Ma note moyenne selon la durée du film.",
         _barres([(escape(nom), _moyenne([notes[i] for i in fs]), f"{len(fs)} films") for nom, fs in par_duree if fs], 5))
 
     # 9. Plex
@@ -549,8 +549,8 @@ def page(d):
                       and (d.films[i].get("duree") or 0) >= site.LONG_METRAGE),
                      key=lambda i: -site.score_complet(d, i))
     fig_plex = _figure(
-        "Ton Plex",
-        f"{_n(len(plex))} films sur ton Plex : tu en as vu {_pourcent(len(plex_vus), len(plex))}, il en reste "
+        "Mon Plex",
+        f"{_n(len(plex))} films sur mon Plex : j’en ai vu {_pourcent(len(plex_vus), len(plex))}, il en reste "
         f"{_n(len(attente))} à voir. Ceux que l'algorithme place en tête :",
         _tuiles(d, attente[:PLEX_ATTENTE], lambda i: f"{d.films[i]['duree']} min" if d.films[i].get("duree") else ""))
 
@@ -560,14 +560,14 @@ def page(d):
     note_sans = _moyenne([n for i, n in notes.items() if i not in momo])
     fig_momo = _figure(
         "Momo",
-        "Tes films vus dont parlent tes articles, et ce que tu en penses.",
-        f"<dl class=stats><div><dt>{_pourcent(len(momo), total)}</dt><dd>de tes films vus ({_n(len(momo))}) ont des articles dans Momo</dd></div>"
+        "Mes films vus dont parlent mes articles, et ce que j’en pense.",
+        f"<dl class=stats><div><dt>{_pourcent(len(momo), total)}</dt><dd>de mes films vus ({_n(len(momo))}) ont des articles dans Momo</dd></div>"
         f"<div><dt>{_n(note_momo, 1) if note_momo else '—'}</dt><dd>sur 5 en moyenne pour ces films, contre "
         f"{_n(note_sans, 1) if note_sans else '—'} pour les autres</dd></div></dl>")
 
     stats = "".join(f"<div><dt>{chiffre}</dt><dd>{libelle}</dd></div>" for chiffre, libelle in site.statistiques(d))
-    return site.page("Tes goûts", f"""<h1>Tes goûts</h1>
-<p class=sous-titre>Ton historique en chiffres : {_n(total)} films vus. <a href="/historique.html">Les parcourir</a></p>
+    return site.page("Mes goûts", f"""<h1>Mes goûts</h1>
+<p class=sous-titre>Mon historique en chiffres : {_n(total)} films vus. <a href="/historique.html">Les parcourir</a></p>
 <dl class=stats>{stats}</dl>
 <div class=infographie>
 {fig_genres}{fig_pays}{fig_epoques}{fig_notes}{fig_realisateurs}{fig_genre}{fig_affinites}{fig_independance}{fig_desaccords}{fig_critique}{fig_sagas}{fig_budget}{fig_festivals}{fig_duree}{fig_langues}{fig_notoriete}{fig_acteurs}{fig_personnes}{fig_duos}{fig_completes}{fig_plex}{fig_momo}

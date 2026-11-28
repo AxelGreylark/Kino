@@ -74,7 +74,7 @@ document.querySelectorAll(".marquer button").forEach((bouton) => bouton.addEvent
     });
     if (!reponse.ok) throw new Error(reponse.status);
     const plex = (await reponse.json()).plex ? " Marqué vu dans Plex aussi." : " (Plex n'a pas suivi.)";
-    bloc.innerHTML = `<p class="vu-le">Noté.${plex} Ta note ?</p>`;
+    bloc.innerHTML = `<p class="vu-le">Noté.${plex} Ma note ?</p>`;
     bloc.append(blocEtoiles(bloc.dataset.film, bloc.dataset.titre));  // la note part aussi dans Plex
   } catch (e) {
     boutons.forEach((b) => (b.disabled = false));
@@ -82,38 +82,66 @@ document.querySelectorAll(".marquer button").forEach((bouton) => bouton.addEvent
   }
 }));
 
-// Bande-annonce : l'image d'abord, le lecteur YouTube seulement au clic.
-document.querySelectorAll(".bande-annonce").forEach((bouton) => {
+// Bande-annonce : un bouton sous l'affiche ; le lecteur YouTube ne se charge qu'au clic, dans
+// une fenêtre qu'on ferme par la croix, Échap ou un clic à côté (la vidéo s'arrête alors).
+document.querySelectorAll(".bouton-bande").forEach((bouton) => {
   bouton.addEventListener("click", () => {
+    const fenetre = document.createElement("dialog");
+    fenetre.className = "popin-bande";
+    fenetre.setAttribute("aria-label", `Bande-annonce : ${bouton.dataset.titre}`);
+    const fermer = document.createElement("button");
+    fermer.className = "fermer";
+    fermer.setAttribute("aria-label", "Fermer");
+    fermer.textContent = "×";
     const cadre = document.createElement("iframe");
     cadre.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(bouton.dataset.video)}?autoplay=1&rel=0`;
-    cadre.className = "bande-annonce";
     cadre.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
     cadre.allowFullscreen = true;
-    bouton.replaceWith(cadre);
+    fenetre.append(fermer, cadre);
+    fermer.addEventListener("click", () => fenetre.close());
+    fenetre.addEventListener("click", (ev) => { if (ev.target === fenetre) fenetre.close(); });
+    fenetre.addEventListener("close", () => { fenetre.remove(); bouton.focus(); });
+    document.body.append(fenetre);
+    fenetre.showModal();
   });
 });
 
-// Seerr : l'état du film d'abord, puis le bouton pour le demander s'il n'y est pas encore.
+// Seerr : le bouton pour demander le film, puis où il en est, de la demande à Plex ; l'état se
+// rafraîchit tout seul tant que le film avance (voir serveur.suivi).
+const ETAPES = ["demandé", "trouvé", "téléchargement", "transfert", "disponible"];
+const LIBELLES_SUIVI = { "demandé": "Demandé", "trouvé": "Trouvé", "téléchargement": "En cours de téléchargement",
+                         "transfert": "En cours de transfert vers le NAS", "disponible": "Disponible sur Plex" };
 document.querySelectorAll(".seerr").forEach(async (bloc) => {
   const bouton = bloc.querySelector("button"), etat = bloc.querySelector(".etat");
-  const afficher = (statut) => {
+  let minuterie = null;
+  const afficher = ({ statut, progression, sous_titres }) => {
     bouton.hidden = statut !== "absent";
-    etat.textContent = { "demandé": "Demandé dans Seerr", "disponible": "Disponible : Seerr l'a déjà" }[statut] || "";
+    const rang = ETAPES.indexOf(statut);
+    etat.innerHTML = rang < 0 ? "" :
+      `<span class="suivi etape-${rang + 1}"><span class=libelle>${LIBELLES_SUIVI[statut]}`
+      + (progression != null && statut !== "disponible" ? ` · ${progression} %` : "") + "</span>"
+      + `<span class=jauge style="--avance:${progression != null && statut !== "disponible" ? progression : 100}%"></span>`
+      + `<span class=etapes>${ETAPES.map((e, i) => `<span class="${i <= rang ? "faite" : ""}" title="${LIBELLES_SUIVI[e]}"></span>`).join("")}</span>`
+      + (sous_titres ? `<span class=sous-titres>${sous_titres}</span>` : "") + "</span>";
     bloc.hidden = false;
+    clearTimeout(minuterie);
+    if (rang >= 0 && statut !== "disponible") minuterie = setTimeout(rafraichir, statut === "demandé" ? 60000 : 15000);
   };
-  try {
-    const r = await fetch(`/seerr?film=${bloc.dataset.film}`);
-    if (!r.ok) return;  // serveur sans clé Seerr, ou site ouvert sans le serveur
-    afficher((await r.json()).statut);
-  } catch (e) { return; }
+  const rafraichir = async () => {
+    try {
+      const r = await fetch(`/seerr?film=${bloc.dataset.film}`);
+      if (r.ok) afficher(await r.json());
+      return r.ok;
+    } catch (e) { return false; }
+  };
+  if (!(await rafraichir())) return;  // serveur sans clé Seerr, ou site ouvert sans le serveur
   bouton.addEventListener("click", async () => {
     bouton.disabled = true;
     try {
       const r = await fetch("/seerr", { method: "POST", headers: { "Content-Type": "application/json" },
                                         body: JSON.stringify({ film: Number(bloc.dataset.film) }) });
       if (!r.ok) throw new Error(r.status);
-      afficher((await r.json()).statut);
+      afficher(await r.json());
     } catch (e) {
       bouton.disabled = false;
       etat.textContent = "Pas demandé : Seerr ne répond pas.";
@@ -221,7 +249,7 @@ document.querySelector(".renouveler button")?.addEventListener("click", async (e
   }
 });
 
-// Schéma « Liens avec tes films », façon graphe local d'Obsidian : simulation de forces
+// Schéma « Liens avec mes films », façon graphe local d'Obsidian : simulation de forces
 // (répulsion entre nœuds, ressorts sur les liens, gravité vers le centre), nœuds déplaçables,
 // voisins mis en avant au survol, clic pour ouvrir la fiche.
 (function grapheLocal() {
@@ -354,8 +382,8 @@ document.querySelectorAll(".carte .pas-pour-moi").forEach((bouton) => bouton.add
   catch (e) { bouton.textContent = "!"; }
 }));
 // Fiche : « M'intéresse » et « Pas pour moi » s'excluent (le serveur retire le film de l'autre liste).
-const LIBELLES = { "pas-pour-moi-fiche": ["Pas pour moi", "Écarté de tes recommandations · annuler"],
-                   "interesse-fiche": ["M’intéresse", "Dans tes envies · retirer"] };
+const LIBELLES = { "pas-pour-moi-fiche": ["Pas pour moi", "Écarté de mes recommandations · annuler"],
+                   "interesse-fiche": ["M’intéresse", "Dans mes envies · retirer"] };
 function etatFiche(bouton, oui) {
   bouton.dataset.marque = oui ? "oui" : "";
   bouton.textContent = LIBELLES[bouton.className][oui ? 1 : 0];
@@ -480,3 +508,14 @@ fetch("/vus").then((r) => (r.ok ? r.json() : null)).then((j) => {
     appliquer();
   } catch (e) {}
 })();
+
+// Biographie : les premières phrases, puis « Lire la suite » déploie le reste.
+document.querySelectorAll(".lire-suite").forEach((bouton) => {
+  const suite = bouton.parentElement.querySelector(".bio-suite");
+  bouton.addEventListener("click", () => {
+    const ouvrir = suite.hidden;
+    suite.hidden = !ouvrir;
+    bouton.textContent = ouvrir ? "Réduire" : "Lire la suite";
+    bouton.setAttribute("aria-expanded", String(ouvrir));
+  });
+});

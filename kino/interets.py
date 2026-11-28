@@ -1,11 +1,11 @@
 """Mes centres d'intérêt, au-delà des personnes : ce que mes notes disent des genres, des
-langues, des décennies et des mots-clés TMDB que j'aime, et ce que ma bibliothèque Momo
+langues, des décennies et des mots-clés TMDB que j’aime, et ce que ma bibliothèque Momo
 dit des personnes et des films qui m'intéressent. Rien n'est écrit dans la base : tout se
 calcule à la génération du site, à partir de notes.tsv et momo.json."""
 
 from collections import defaultdict
 
-from . import telerama
+from . import notes_chronicart, telerama
 
 # Une catégorie n'est crue qu'avec assez de notes : l'écart à ma moyenne est « tiré » vers 0
 # comme si RETENUE notes moyennes s'y ajoutaient.
@@ -130,10 +130,10 @@ def nom_trait(trait):
 
 
 def libelle(trait, prof):
-    """« le cinéma japonais, que tu notes 4,3 en moyenne »."""
+    """« le cinéma japonais, que je note 4,3 en moyenne »."""
     nom = nom_trait(trait)
     _, n, moyenne = prof[trait]
-    return f"{nom}, que tu notes {moyenne:.1f}".replace(".", ",") + f" en moyenne sur {n} films"
+    return f"{nom}, que je note {moyenne:.1f}".replace(".", ",") + f" en moyenne sur {n} films"
 
 
 def bonus_momo(film_id, personnes, momo_films, momo_personnes):
@@ -144,7 +144,7 @@ def bonus_momo(film_id, personnes, momo_films, momo_personnes):
 
 
 def bonus_interet(film_id, personnes, interesses, personnes_interet):
-    """Points pour un film que j'ai marqué « m'intéresse », ou fait par quelqu'un (poste clé)
+    """Points pour un film que j’ai marqué « m'intéresse », ou fait par quelqu'un (poste clé)
     d'un film qui m'intéresse."""
     return ((BONUS_INTERET_FILM if film_id in interesses else 0)
             + (BONUS_INTERET_PERSONNE if personnes_interet & set(personnes) else 0))
@@ -177,6 +177,11 @@ def _telerama(film):
     return telerama.SUR_10.get(film.get("telerama"))
 
 
+def _chronicart(film):
+    n = film.get("chronicart")
+    return None if n is None else notes_chronicart.sur_10(n)
+
+
 def correlation(paires):
     """Coefficient de Pearson de [(x, y)], ou None s'il y a trop peu de points ou aucune variation."""
     if len(paires) < 10:
@@ -190,24 +195,26 @@ def correlation(paires):
 
 
 def poids_qualite(films, notes):
-    """(poids du public, de la critique américaine, de Télérama) dans q : à quel point mes notes
-    suivent chacun (corrélation, au moins POIDS_AVIS_MIN) ; None, poids d'origine, faute d'assez de
-    films notés. Télérama seul sans assez de films notés en commun : poids 1."""
+    """(poids du public, de la critique américaine, de Télérama, de Chronicart) dans q : à quel point
+    mes notes suivent chacun (corrélation, au moins POIDS_AVIS_MIN) ; None, poids d'origine, faute
+    d'assez de films notés. Télérama ou Chronicart sans assez de films notés en commun : poids 1."""
     def suivi(avis):
         return correlation([(n, a) for i, n in notes.items() if (a := avis(films.get(i) or {})) is not None])
-    public, critique, tlr = suivi(note_tmdb_corrigee), suivi(lambda f: _critique(f)[0]), suivi(_telerama)
+    public, critique = suivi(note_tmdb_corrigee), suivi(lambda f: _critique(f)[0])
     if public is None or critique is None:
         return None
-    return max(public, POIDS_AVIS_MIN), max(critique, POIDS_AVIS_MIN), 1.0 if tlr is None else max(tlr, POIDS_AVIS_MIN)
+    francais = [suivi(_telerama), suivi(_chronicart)]
+    return (max(public, POIDS_AVIS_MIN), max(critique, POIDS_AVIS_MIN),
+            *(1.0 if c is None else max(c, POIDS_AVIS_MIN) for c in francais))
 
 
 def qualite(film, prix=0.0, poids=None):
     """Sur 10 : moyenne de la note TMDB corrigée (le public), de la critique américaine (Metacritic,
-    Rotten Tomatoes) et de Télérama, plus un peu pour les prix (`prix` : poids des prix de festival).
-    `poids` : (public, critique, Télérama), voir poids_qualite ; sans lui, chaque mesure compte pareil."""
-    public, (critique, n), tlr = note_tmdb_corrigee(film), _critique(film), _telerama(film)
-    w_public, w_critique, w_telerama = poids or (1, n, 1)
-    mesures = [(m, w) for m, w in ((public, w_public), (critique, w_critique), (tlr, w_telerama)) if m is not None]
+    Rotten Tomatoes), de Télérama et de Chronicart, plus un peu pour les prix (`prix` : poids des prix de festival).
+    `poids` : (public, critique, Télérama, Chronicart), voir poids_qualite ; sans lui, chaque mesure compte pareil."""
+    public, (critique, n) = note_tmdb_corrigee(film), _critique(film)
+    avis = (public, critique, _telerama(film), _chronicart(film))
+    mesures = [(m, w) for m, w in zip(avis, poids or (1, n, 1, 1)) if m is not None]
     if not mesures:
         return None
     return min(10.0, sum(m * w for m, w in mesures) / sum(w for _, w in mesures) + 0.3 * prix)
@@ -237,5 +244,5 @@ def bonus_qualite(q):
 
 
 def peu_explore(trait, prof, vus_par_trait, seuil=3):
-    """Une langue ou un genre que j'ai peu vu (moins de `seuil` films), sans l'avoir mal noté."""
+    """Une langue ou un genre que j’ai peu vu (moins de `seuil` films), sans l'avoir mal noté."""
     return vus_par_trait.get(trait, 0) < seuil and (prof.get(trait, (0,))[0] >= 0)
