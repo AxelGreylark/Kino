@@ -15,7 +15,7 @@ from html import escape
 from pathlib import Path
 from urllib.parse import quote, quote_plus
 
-from . import cahiers, interets, requetes, telerama, wikidata
+from . import cahiers, critiques as critiques_chronicart, interets, requetes, telerama, wikidata
 from .requetes import LONG_METRAGE, POIDS_POSTES, poste_fr
 
 IMAGES = "https://image.tmdb.org/t/p/"
@@ -55,8 +55,10 @@ ORDRE_CLES = ["Director", "Screenplay", "Writer", "Story", "Director of Photogra
 class Donnees:
     """Tout le catalogue en mémoire : une passe de lecture, puis des milliers de pages."""
 
-    def __init__(self, con, aujourdhui, momo=None, notes=None, pas_vus=None, refuses=None, lus=None, interesses=None):
+    def __init__(self, con, aujourdhui, momo=None, notes=None, pas_vus=None, refuses=None, lus=None, interesses=None,
+                 critiques=None):
         self.aujourdhui = aujourdhui
+        self.critiques = critiques or {}  # {film: critiques Chronic'art archivées} (voir critiques.py)
         self.lus = lus or {}  # {film: articles de Momo qui le recommandent}
         # « Pas pour moi » : jamais recommandés, et leurs traits comptent dans le profil comme
         # un film mal noté (NOTE_REFUS).
@@ -1560,6 +1562,7 @@ def statistiques(d):
 
 
 PROFIL_MOMO = 15       # films vus avec des articles Momo, sur le profil
+PROFIL_PLUMES = 8      # critiques de Chronic'art les plus présents dans mes films vus
 
 
 def articles_momo(d, i):
@@ -1618,6 +1621,7 @@ def page_profil(d):
 {f'<div class="rangee films">{cartes_envies}</div>' if envies else f'<ul class="mosaique apercu">{_apercu(d, a_trier(d, PROFIL_APERCU), "/envies.html")}</ul>'}</section>
 {f"""<section class=rubrique><h2>Le web en parle</h2><p class=sous-titre>Mes films vus dont parlent mes articles.</p>
 <div class="rangee films">{momo}</div></section>""" if momo else ""}
+{_bloc_plumes(d)}
 <section><h2>À noter</h2>{f"""<p class=sous-titre>{len(sans_note)} films vus sans note. <a href="/a-noter.html">Les noter</a></p>
 <ul class="mosaique apercu">{_apercu(d, sans_note, "/a-noter.html")}</ul>""" if sans_note else
   "<p class=sous-titre>Tous mes films vus sont notés.</p>"}</section>
@@ -1890,6 +1894,37 @@ def _bloc_momo(articles):
         for a in articles) + "</ul></section>")
 
 
+def _bloc_chronicart(d, i):
+    """La critique de Chronic'art : auteur, date, extrait, et le lien (la page d'origine, et sa
+    copie dans la Wayback Machine pour le jour où le site aura disparu)."""
+    liste = d.critiques.get(i)
+    if not liste:
+        return ""
+    def une(c):
+        signe = " · ".join(escape(x) for x in (c.get("auteur"), _date_fr(c["date"]) if c.get("date") else None) if x)
+        liens = (f'<a href="{escape(c["lien"])}" target=_blank rel=noopener>Lire sur Chronic’art</a>'
+                 f' · <a href="{escape(c["archive"])}" target=_blank rel=noopener>archive</a>') if c.get("lien") else ""
+        return (f'<li><p class=extrait>« {escape(c["extrait"])} »</p>'
+                f'<p class=discret>{signe}{" — " + liens if liens else ""}</p></li>')
+    titre = "La critique de Chronic’art" if len(liste) == 1 else f"{len(liste)} critiques de Chronic’art"
+    return f"<section class=chronicart><h2>{titre}</h2><ul class=liste>{''.join(une(c) for c in liste)}</ul></section>"
+
+
+def _bloc_plumes(d):
+    """Les critiques de Chronic'art qui ont écrit sur le plus de mes films vus."""
+    gens = critiques_chronicart.plumes(d.critiques, d.vus)[:PROFIL_PLUMES]
+    if not gens:
+        return ""
+    lignes = "".join(
+        f"<li><b>{escape(auteur)}</b> · {len(films)} de mes films · "
+        + ", ".join(_lien_film(d, i) for i in films[:4]) + ("…" if len(films) > 4 else "") + "</li>"
+        for auteur, films in gens)
+    total = sum(1 for i in d.vus if d.critiques.get(i))
+    return (f"<section><h2>Les plumes de Chronic’art</h2><p class=sous-titre>{total} de mes films vus ont leur "
+            f"critique dans l’archive de Chronic’art. Ceux qui en ont écrit le plus :</p>"
+            f"<ul class=liste>{lignes}</ul></section>")
+
+
 def _etoiles(d, i):
     """Note sur 5 par demi-étoiles : dix zones de clic sur une rangée d'étoiles (voir kino.js)."""
     note = d.notes.get(i)
@@ -2003,6 +2038,7 @@ def page_film(d, i):
   {saga}</div>
 </section>
 {momo}
+{_bloc_chronicart(d, i)}
 <section><h2>Générique</h2>{partiel}<div class=postes-cles>{''.join(blocs)}</div>{''.join(replies)}</section>
 {_bloc_graphe(d, i)}
 {_bloc_proches(d, i)}
@@ -2137,11 +2173,13 @@ def index_recherche(d):
 
 # --- Génération ----------------------------------------------------------------------
 
-def generer(con, dossier, jour=None, momo=None, notes=None, pas_vus=None, refuses=None, lus=None, interesses=None):
+def generer(con, dossier, jour=None, momo=None, notes=None, pas_vus=None, refuses=None, lus=None, interesses=None,
+            critiques=None):
     """Écrit le site complet dans `dossier`, remplacé en entier. Renvoie le nombre de pages.
-    `momo` : ({film: articles de Momo}, {personne: articles de Momo}) ; `notes` : {film: note sur 5}."""
+    `momo` : ({film: articles de Momo}, {personne: articles de Momo}) ; `notes` : {film: note sur 5} ;
+    `critiques` : {film: critiques Chronic'art archivées}."""
     jour = jour or date.today().isoformat()
-    d = Donnees(con, jour, momo, notes, pas_vus, refuses, lus, interesses)
+    d = Donnees(con, jour, momo, notes, pas_vus, refuses, lus, interesses, critiques)
     dossier = Path(dossier)
     provisoire = dossier.with_name(dossier.name + ".nouveau")
     shutil.rmtree(provisoire, ignore_errors=True)

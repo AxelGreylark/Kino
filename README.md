@@ -223,6 +223,19 @@ titre, date, auteur, rubriques, mots-clés, chapeau, texte, lien, images),
 `critiques/AAAA/<id>-<slug>.md` pour la lecture ou l'import dans Momo, et
 `images.txt`, les images à télécharger à part. `--tout` garde toutes les rubriques.
 
+Puis chaque critique est rattachée à son film TMDB (titre, réalisateur cité dans le texte,
+année) ; le résultat va dans `rattachements.jsonl`, avec un degré de confiance :
+
+```sh
+python3 -m kino rattacher ~/Chronicart/critiques.jsonl
+```
+
+`python3 -m kino site` lit ensuite ces deux fichiers dans `~/Chronicart` (ou dans
+`KINO_CHRONICART`) : les rattachements « sûr » et « probable » ajoutent à la fiche du
+film un extrait de la critique, son auteur et le lien vers la page d'origine et sa copie
+dans la Wayback Machine ; le profil montre les plumes qui ont écrit sur le plus de films
+vus. Rien n'est écrit dans la base.
+
 ## Tests
 
 ```sh

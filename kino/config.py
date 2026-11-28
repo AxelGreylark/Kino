@@ -27,6 +27,7 @@ class Config:
     site: str = "site"
     distant: str = ""
     momo: str = "momo.json"
+    chronicart: str = str(Path.home() / "Chronicart")   # critiques.jsonl et rattachements.jsonl
     momo_index: str = ""
     momo_modele: str = "gemma4:26b-mlx"
     seerr_url: str = "http://127.0.0.1:5055"
@@ -74,6 +75,7 @@ def charger(env=None, fichier=".env"):
         site=v.get("KINO_SITE", "") or "site",
         distant=v.get("KINO_DISTANT", "").rstrip("/"),
         momo=v.get("KINO_MOMO", "") or "momo.json",
+        chronicart=v.get("KINO_CHRONICART", "") or str(Path.home() / "Chronicart"),
         momo_index=v.get("MOMO_INDEX", "") or str(Path.home() / "momo-rag" / "index.sqlite"),
         momo_modele=v.get("MOMO_MODELE", "") or "gemma4:26b-mlx",
         seerr_url=(v.get("SEERR_URL", "") or "http://127.0.0.1:5055").rstrip("/"),

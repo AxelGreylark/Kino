@@ -5,7 +5,7 @@ import json
 from datetime import date
 from pathlib import Path
 
-from . import chronicart, distant, itunes, momo, rattacher, requetes, site, telerama
+from . import chronicart, critiques, distant, itunes, momo, rattacher, requetes, site, telerama
 from .base import ouvrir
 from .catalogue import construire, lire_nyt
 from .config import charger
@@ -99,7 +99,8 @@ def cmd_site(con, config, args):
     pages = site.generer(con, config.site, momo=momo.consacres(config.momo), lus=momo.lus_dans_momo(config.momo),
                          notes=lire_notes(config.notes),
                          pas_vus=lire_pas_vus(config.pas_vus), refuses=lire_pas_vus(config.pas_pour_moi),
-                         interesses=lire_pas_vus(config.interesses))
+                         interesses=lire_pas_vus(config.interesses),
+                         critiques=critiques.charger(config.chronicart))
     distant.publier(config, config.site)
     print(f"Site : {pages} pages dans {config.site}/" + (f", publiées sur {config.distant}" if config.distant else ""))
 

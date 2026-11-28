@@ -470,3 +470,8 @@ table.calcul th, table.calcul td { border-bottom: 1px solid var(--trait); paddin
 @media (max-width: 640px) { .grille { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 12px; } }
 .groupe-date { margin: 34px 0 0; font-size: 1.15rem; }
 .groupe-date + .grille { margin-top: 12px; }
+
+/* Critiques de Chronic'art (archive) */
+.chronicart .liste li { margin-bottom: 14px; }
+.chronicart .extrait { margin: 0 0 4px; font-style: italic; max-width: 68ch; line-height: 1.5; }
+.chronicart .discret { margin: 0; }
