@@ -658,8 +658,9 @@ def _carte_chef_d_oeuvre(d, p, i):
 
 # Crayon gras : la croix « Pas pour moi » et le trait qui barre un film vu.
 CROIX = '<svg class=croix viewBox="0 0 16 16" aria-hidden=true><path d="M3.5 3.5 12.5 12.5M12.5 3.5 3.5 12.5"/></svg>'
-BARRE = ('<svg class=barre viewBox="0 0 100 150" preserveAspectRatio="none" aria-hidden=true>'
-         '<path pathLength=1 d="M10 138C36 98 62 54 91 11"/></svg>')
+# Un film vu porte une pastille « ✓ Vu » dans le coin de l'affiche (fiche, mosaïque Compléter).
+MARQUE_VU = ('<span class=pastille-vu aria-hidden=true><svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>'
+             'Vu</span>')
 
 # La boucle de crayon gras autour de la vue choisie (la CSS ne la montre que sur la première de la bande).
 CRAYON = ('<svg class=crayon viewBox="0 0 100 150" preserveAspectRatio="none" aria-hidden=true>'
@@ -1416,7 +1417,7 @@ def page_completer(d):
     tuiles = "".join(
         f'<li class=tuile data-film="{i}" data-titre="{escape(d.titre(i))}">'
         f'<button class=cocher aria-pressed=false>{_image(d.films[i].get("affiche"), "w185", "affiche", d.titre(i))}'
-        f'<span class=coche>{BARRE}</span></button>'
+        f'<span class=coche>{MARQUE_VU}</span></button>'
         f'<a href="{_url_film(i)}">{escape(d.titre(i))}</a> <span class=annee>{d.films[i].get("annee") or ""}</span>'
         f'{"<span class=prix>" + escape(d.films[i]["recompense"]) + "</span>" if d.films[i].get("recompense") else ""}</li>'
         for i in probablement_vus(d))
@@ -2032,7 +2033,7 @@ def page_film(d, i):
     partiel = ("" if f.get("complet") else
                "<p class=discret>Générique partiel : seules figurent les personnes reliées à mes films.</p>")
     corps = f"""<section class=entete>
-  <div class=colonne-affiche><div class="tirage{' vu' if i in d.vus else ''}">{_image(f.get('affiche'), 'w500', 'grande-affiche', f['titre'])}{BARRE}</div>{bande}</div>
+  <div class=colonne-affiche><div class="tirage{' vu' if i in d.vus else ''}">{_image(f.get('affiche'), 'w500', 'grande-affiche', f['titre'])}{MARQUE_VU}</div>{bande}</div>
   <div><h1>{escape(f['titre'])}</h1>{original}{entete_film(d, i)}
   <p class=synopsis>{escape(f.get('synopsis') or '')}</p>
   {saga}</div>
