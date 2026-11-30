@@ -774,7 +774,7 @@ class BandeAnnonce(unittest.TestCase):
         deux = [{"site": "YouTube", "key": k, "type": "Trailer", "iso_639_1": "en", "official": True, "size": t,
                  "published_at": p} for k, t, p in (("hd", 1080, "2024-02-01"), ("uhd", 2160, "2024-01-01"))]
         self.assertEqual(choisir_bande_annonce(deux, "en"), "uhd")
-        self.assertNotIn("Bande-annonce", site.page_film(d, 2))
+        self.assertNotIn("bouton-bande", site.page_film(d, 2))
 
 
 class Biographie(unittest.TestCase):

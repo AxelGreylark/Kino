@@ -2029,7 +2029,7 @@ def page_film(d, i):
     if f.get("bande_annonce"):
         cle = escape(f["bande_annonce"])
         # Le lecteur ne se charge qu'au clic, dans une fenêtre (voir kino.js) : YouTube pèse lourd.
-        bande = f'<button class=bouton-bande data-video="{cle}" data-titre="{escape(f["titre"])}">▶ Bande-annonce</button>'
+        bande = f'<button class=bouton-bande data-video="{cle}" data-titre="{escape(f["titre"])}">▶ Trailer</button>'
     partiel = ("" if f.get("complet") else
                "<p class=discret>Générique partiel : seules figurent les personnes reliées à mes films.</p>")
     corps = f"""<section class=entete>

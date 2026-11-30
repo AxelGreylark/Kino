@@ -88,7 +88,7 @@ document.querySelectorAll(".bouton-bande").forEach((bouton) => {
   bouton.addEventListener("click", () => {
     const fenetre = document.createElement("dialog");
     fenetre.className = "popin-bande";
-    fenetre.setAttribute("aria-label", `Bande-annonce : ${bouton.dataset.titre}`);
+    fenetre.setAttribute("aria-label", `Trailer : ${bouton.dataset.titre}`);
     const fermer = document.createElement("button");
     fermer.className = "fermer";
     fermer.setAttribute("aria-label", "Fermer");
