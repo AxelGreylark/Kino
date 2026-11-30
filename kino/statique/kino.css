@@ -384,7 +384,7 @@ table.calcul th, table.calcul td { border-bottom: 1px solid var(--trait); paddin
 
 /* « Ce soir » : durée et genre, des listes déroulantes ordinaires au trait de la planche. */
 .vue-film[hidden] { display: none; }
-.filtres-ce-soir { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: -4px 0 16px; font-size: 14px; color: var(--discret); }
+.filtres-ce-soir { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 14px 0 20px; font-size: 14px; color: var(--discret); }
 .filtres-ce-soir label { display: flex; align-items: center; gap: 8px; }
 .filtres-ce-soir select { font: inherit; color: var(--texte); background: var(--surface); border: 1px solid var(--texte);
   border-radius: 2px; padding: 5px 8px; }
