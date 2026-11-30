@@ -181,8 +181,14 @@ ol.liste { counter-reset: rang; }
   .recherche:not(:focus-within) input::placeholder { color: transparent; }
   .rangee.personnes { grid-auto-columns: 100px; gap: 16px; }
   .entete { flex-direction: column; }
+  /* L'affiche (et le portrait) au centre ; le texte reste aligné à gauche. La colonne prend toute
+     la largeur et centre son contenu ; le cadre a une largeur fixe que l'image remplit (un
+     pourcentage sur l'image seule se résoudrait contre sa taille d'origine et la décalerait). */
+  .entete > .colonne-affiche { align-self: stretch; }
+  .entete > .grand-portrait { align-self: center; }
   .grande-affiche, .grand-portrait { width: 160px; }
-  .grande-affiche { width: min(260px, 100%); }
+  .colonne-affiche .tirage { width: min(260px, 100%); }
+  .colonne-affiche .grande-affiche { width: 100%; }
 }
 
 .colonne-affiche { flex: none; display: flex; flex-direction: column; gap: 10px; align-items: center; }
